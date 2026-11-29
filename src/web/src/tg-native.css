@@ -1547,6 +1547,13 @@ body {
   color: var(--tg-text);
 }
 
+/* The run's own-work rule sits directly under the question, not under a group. */
+.sheet--tg .run-own-work {
+  margin: -10px 16px 16px;
+  font-size: 12.5px;
+  line-height: 17px;
+}
+
 /* ---------- notes and inline actions ---------- */
 
 .sheet--tg .note {
