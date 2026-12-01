@@ -416,8 +416,9 @@ describe("GET /api/arcade/board", () => {
     const res = await request(createApp()).get("/api/arcade/board?userId=7");
 
     expect(res.status).toBe(200);
+    // The hidden owner is not listed at all; the other players keep their
+    // names and fallbacks.
     expect(res.body.rows.map((row: { name: string }) => row.name)).toEqual([
-      "23KB1A0•••",
       "Kiran",
       "@sai",
     ]);

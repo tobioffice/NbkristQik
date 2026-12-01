@@ -239,15 +239,17 @@ arcadeRouter.get("/arcade/board", async (req: Request, res: Response) => {
       getArcadeRank({ dayKey, userId: Number(caller.userId) }),
     ]);
 
-    // The board names players the way every other board does: a verified roll
-    // (masked when its owner hid the leaderboard), otherwise the chosen name,
-    // the Telegram name, or the handle. The portal name is never printed.
-    const rows = (await withBoardIdentities(players)).map((player) => ({
-      userId: player.userId,
-      name: boardName(player),
-      score: player.score,
-      cuts: player.cuts,
-    }));
+    // A hidden owner is not listed at all: the arcade board is a public
+    // ranking and the switch means "keep me off the leaderboards". Everyone
+    // else is named the way every board names players (never the portal name).
+    const rows = (await withBoardIdentities(players))
+      .filter((player) => !player.hidden)
+      .map((player) => ({
+        userId: player.userId,
+        name: boardName(player),
+        score: player.score,
+        cuts: player.cuts,
+      }));
 
     res.json({ success: true, dayKey, rows, me });
   } catch (e) {
