@@ -11,6 +11,8 @@ import {
   type SoloTelemetry,
 } from "../games/gaalipatam/session.js";
 import { TUNING } from "../games/gaalipatam/tuning.js";
+import { withBoardIdentities } from "../games/identity.js";
+import { boardName } from "../games/scoring.js";
 import { istStamp } from "../games/time.js";
 import { requireIdentity } from "./resolveUser.js";
 
@@ -232,10 +234,22 @@ arcadeRouter.get("/arcade/board", async (req: Request, res: Response) => {
     if (!caller) return;
 
     const dayKey = istStamp().date;
-    const [rows, me] = await Promise.all([
+    const [players, me] = await Promise.all([
       getArcadeBoard({ dayKey, limit: BOARD_LIMIT }),
       getArcadeRank({ dayKey, userId: Number(caller.userId) }),
     ]);
+
+    // A hidden owner is not listed at all: the arcade board is a public
+    // ranking and the switch means "keep me off the leaderboards". Everyone
+    // else is named the way every board names players (never the portal name).
+    const rows = (await withBoardIdentities(players))
+      .filter((player) => !player.hidden)
+      .map((player) => ({
+        userId: player.userId,
+        name: boardName(player),
+        score: player.score,
+        cuts: player.cuts,
+      }));
 
     res.json({ success: true, dayKey, rows, me });
   } catch (e) {

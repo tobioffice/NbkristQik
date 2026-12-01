@@ -168,8 +168,20 @@ describe("arcade board", () => {
     });
 
     expect(await getArcadeBoard({ dayKey: "2026-12-02", limit: 10 })).toEqual([
-      { userId: 7, name: "Ravi", score: 1_200, cuts: 2 },
-      { userId: 9, name: "23KB1A0601", score: 1_100, cuts: 3 },
+      {
+        userId: 7,
+        rollNo: "23KB1A0599",
+        displayName: "Ravi",
+        score: 1_200,
+        cuts: 2,
+      },
+      {
+        userId: 9,
+        rollNo: "23KB1A0601",
+        displayName: null,
+        score: 1_100,
+        cuts: 3,
+      },
     ]);
     expect(await getArcadeRank({ dayKey: "2026-12-02", userId: 9 })).toEqual({
       rank: 2,
@@ -189,7 +201,13 @@ describe("arcade board", () => {
 
     expect(await getArcadeRun(ids[3])).toMatchObject({ ranked: false });
     expect(await getArcadeBoard({ dayKey, limit: 10 })).toEqual([
-      { userId: 12, name: "23KB1A0603", score: 800, cuts: 1 },
+      {
+        userId: 12,
+        rollNo: "23KB1A0603",
+        displayName: null,
+        score: 800,
+        cuts: 1,
+      },
     ]);
     expect(await getArcadeRank({ dayKey, userId: 12 })).toEqual({
       rank: 1,
@@ -214,7 +232,13 @@ describe("arcade board", () => {
     }
     expect(await countDoneRuns({ userId: 13, dayKey: "2026-12-04" })).toBe(3);
     expect(await getArcadeBoard({ dayKey: "2026-12-04", limit: 10 })).toEqual([
-      { userId: 13, name: "23KB1A0604", score: 300, cuts: 1 },
+      {
+        userId: 13,
+        rollNo: "23KB1A0604",
+        displayName: null,
+        score: 300,
+        cuts: 1,
+      },
     ]);
   });
 
@@ -231,7 +255,13 @@ describe("arcade board", () => {
     const rows = await Promise.all(ids.map((id) => getArcadeRun(id)));
     expect(rows.map((row) => row?.ranked)).toEqual([true, true, true, false]);
     expect(await getArcadeBoard({ dayKey, limit: 10 })).toEqual([
-      { userId: 14, name: "23KB1A0605", score: 300, cuts: 1 },
+      {
+        userId: 14,
+        rollNo: "23KB1A0605",
+        displayName: null,
+        score: 300,
+        cuts: 1,
+      },
     ]);
   });
 });
