@@ -43,6 +43,10 @@ const GamesBoard = lazy(() => import("./views/GamesBoard"));
 const PlayRun = lazy(() => import("./views/PlayRun"));
 const Runs = lazy(() => import("./views/Runs"));
 const VerifyRoll = lazy(() => import("./views/VerifyRoll"));
+// The arcade's two hidden routes: no tab, opened from the home banner or a
+// challenge link.
+const Gaali = lazy(() => import("./views/Gaali"));
+const Duel = lazy(() => import("./views/Duel"));
 
 /**
  * The app: every surface the bot has, on one sheet.
@@ -61,6 +65,9 @@ const VerifyRoll = lazy(() => import("./views/VerifyRoll"));
  *   #/rank                the attendance register
  *   #/games              the league board (hidden, from the channel button)
  *   #/play               today's run (hidden, from the home banner)
+ *   #/gaali              the kite evening (hidden, from the home banner)
+ *   #/duel               the duel (hidden, from a challenge link)
+ *   #/duel/<code>        a challenge room
  *   #/verify             roll verification (hidden, from the channel button)
  *   #/library             the shelf
  *   #/issues              the reporter's own list
@@ -146,6 +153,18 @@ const BAND_SUB: Record<Section, string> = {
   profile: "Student profile",
   papers: "Question papers",
   issues: "Issue reports",
+  gaali: "Gaalipatam",
+  duel: "Duel",
+};
+
+/**
+ * The browser tab's name. The sheet keeps the product name everywhere; the
+ * arcade's two hidden routes say which game is open, for the desktop browser
+ * where the tab shows above the phone-shaped sheet.
+ */
+const TAB_TITLES: Partial<Record<Section, string>> = {
+  gaali: "Gaalipatam · NbkristQik",
+  duel: "Duel · NbkristQik",
 };
 
 export default function AppShell() {
@@ -216,6 +235,11 @@ export default function AppShell() {
     window.scrollTo(0, 0);
   }, [route.section, route.issue, route.mine]);
 
+  // the tab says which screen is open, for the desktop browser's tab
+  useEffect(() => {
+    document.title = TAB_TITLES[route.section] ?? "NbkristQik";
+  }, [route.section]);
+
   // a deep link into a closed shelf (or a tab left open from before the
   // library shut) puts the reader back on the first screen. replaceState keeps
   // the shuttered page out of the back trail.
@@ -280,6 +304,10 @@ export default function AppShell() {
                   {route.section === "rank" && <Leaderboard showBand={false} />}
                   {route.section === "games" && <GamesBoard />}
                   {route.section === "play" && <PlayRun />}
+                  {route.section === "gaali" && <Gaali />}
+                  {route.section === "duel" && (
+                    <Duel code={route.code ?? null} />
+                  )}
                   {route.section === "runs" && (
                     <Runs selectedRun={route.run ?? null} />
                   )}

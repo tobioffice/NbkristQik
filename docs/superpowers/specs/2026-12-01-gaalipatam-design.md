@@ -123,7 +123,7 @@ First clean cut wins. Two ways in:
   players. A player who waits 12 seconds is offered the solo evening instead
   and leaves the queue.
 - **Challenge link.** A private room keyed by a shareable code. The owner
-  waits in the room; a friend opening `https://t.me/<bot>?startapp=gaali_<code>`
+  waits in the room; a friend opening `https://t.me/<bot>?startapp=duel_<code>`
   joins it. The room lasts 10 minutes.
 
 The duel is resolved on the server, not by either client: both clients send
@@ -274,7 +274,7 @@ input {x, y, t} ────────────▶                     (15 
   solo evening.
 - A challenge room is keyed by an 8-character code, created with
   `POST /arcade/duel/rooms`, and lasts 10 minutes. The link is
-  `https://t.me/<bot>?startapp=gaali_<code>`, folded into `#/duel/<code>` by the
+  `https://t.me/<bot>?startapp=duel_<code>`, folded into `#/duel/<code>` by the
   existing `takeStartParam` grammar. The owner waits; the friend joins; both
   get `matched`. If the owner has left, the friend is told and offered the solo
   evening.
