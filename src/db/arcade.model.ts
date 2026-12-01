@@ -288,7 +288,13 @@ export const getArcadeBoard = async (input: {
   dayKey: string;
   limit: number;
 }): Promise<
-  { userId: number; name: string; score: number; cuts: number }[]
+  {
+    userId: number;
+    rollNo: string;
+    displayName: string | null;
+    score: number;
+    cuts: number;
+  }[]
 > => {
   const result = await turso.execute({
     sql: `WITH best AS (
@@ -301,8 +307,7 @@ export const getArcadeBoard = async (input: {
             WHERE game = 'gaalipatam' AND day_key = ?
               AND status = 'done' AND flagged = 0 AND ranked = 1
           )
-          SELECT b.user_id,
-                 COALESCE(NULLIF(r.display_name, ''), b.roll_no) AS name,
+          SELECT b.user_id, b.roll_no, r.display_name AS display_name,
                  b.score, b.cuts
           FROM best b
           LEFT JOIN registrations r ON r.userId = CAST(b.user_id AS TEXT)
@@ -313,7 +318,8 @@ export const getArcadeBoard = async (input: {
   });
   return result.rows.map((row) => ({
     userId: num(row.user_id),
-    name: text(row.name),
+    rollNo: text(row.roll_no),
+    displayName: nullableText(row.display_name),
     score: num(row.score),
     cuts: num(row.cuts),
   }));

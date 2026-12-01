@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   finishSoloRun: vi.fn(),
   getArcadeBoard: vi.fn(),
   getArcadeRank: vi.fn(),
+  withBoardIdentities: vi.fn(),
 }));
 
 vi.mock("../../src/games/gaalipatam/session.js", () => ({
@@ -30,6 +31,10 @@ vi.mock("../../src/games/gaalipatam/session.js", () => ({
 vi.mock("../../src/db/arcade.model.js", () => ({
   getArcadeBoard: mocks.getArcadeBoard,
   getArcadeRank: mocks.getArcadeRank,
+}));
+
+vi.mock("../../src/games/identity.js", () => ({
+  withBoardIdentities: mocks.withBoardIdentities,
 }));
 
 const { arcadeRouter } = await import("../../src/api/arcade.js");
@@ -88,8 +93,27 @@ beforeEach(() => {
   mocks.finishSoloRun.mockResolvedValue(result);
   mocks.getArcadeBoard.mockReset();
   mocks.getArcadeBoard.mockResolvedValue([
-    { userId: 7, name: "23KB1A0599", score: 250, cuts: 2 },
+    { userId: 7, rollNo: "23KB1A0599", displayName: null, score: 250, cuts: 2 },
   ]);
+  mocks.withBoardIdentities.mockReset();
+  mocks.withBoardIdentities.mockImplementation(
+    async (
+      players: {
+        userId: number;
+        rollNo: string;
+        displayName: string | null;
+        score: number;
+        cuts: number;
+      }[],
+    ) =>
+      players.map((player) => ({
+        ...player,
+        verified: true,
+        hidden: false,
+        firstName: null,
+        username: null,
+      })),
+  );
   mocks.getArcadeRank.mockReset();
   mocks.getArcadeRank.mockResolvedValue({ rank: 1, players: 1 });
 });
@@ -327,6 +351,76 @@ describe("GET /api/arcade/board", () => {
       dayKey: istStamp().date,
       userId: 7,
     });
+  });
+
+  it("masks a hidden verified player and keeps choosing names the same way", async () => {
+    mocks.getArcadeBoard.mockResolvedValueOnce([
+      {
+        userId: 7,
+        rollNo: "23KB1A0599",
+        displayName: "Ravi",
+        score: 900,
+        cuts: 3,
+      },
+      {
+        userId: 9,
+        rollNo: "23KB1A0601",
+        displayName: "Kiran",
+        score: 800,
+        cuts: 2,
+      },
+      {
+        userId: 11,
+        rollNo: "23KB1A0602",
+        displayName: null,
+        score: 700,
+        cuts: 1,
+      },
+    ]);
+    mocks.withBoardIdentities.mockResolvedValueOnce([
+      {
+        userId: 7,
+        rollNo: "23KB1A0599",
+        displayName: "Ravi",
+        score: 900,
+        cuts: 3,
+        verified: true,
+        hidden: true,
+        firstName: null,
+        username: null,
+      },
+      {
+        userId: 9,
+        rollNo: "23KB1A0601",
+        displayName: "Kiran",
+        score: 800,
+        cuts: 2,
+        verified: false,
+        hidden: false,
+        firstName: null,
+        username: null,
+      },
+      {
+        userId: 11,
+        rollNo: "23KB1A0602",
+        displayName: null,
+        score: 700,
+        cuts: 1,
+        verified: false,
+        hidden: false,
+        firstName: null,
+        username: "sai",
+      },
+    ]);
+
+    const res = await request(createApp()).get("/api/arcade/board?userId=7");
+
+    expect(res.status).toBe(200);
+    expect(res.body.rows.map((row: { name: string }) => row.name)).toEqual([
+      "23KB1A0•••",
+      "Kiran",
+      "@sai",
+    ]);
   });
 
   it("answers a database failure without caching it", async () => {
