@@ -8,6 +8,7 @@ import {
   type CutEvent,
   type SoloTelemetry,
 } from "../games/gaalipatam/session.js";
+import { TUNING } from "../games/gaalipatam/tuning.js";
 import { istStamp } from "../games/time.js";
 import { requireIdentity } from "./resolveUser.js";
 
@@ -16,13 +17,25 @@ import { requireIdentity } from "./resolveUser.js";
  *
  * The browser plays the round locally, so the server cannot prove the run was
  * honest. It does the next best thing: the score is always recomputed from the
- * cut events (never accepted from the client), and this boundary checks the
- * report's shape before the session sees it, so a malformed event cannot inflate
- * that score.
+ * cut events (never accepted from the client), and this boundary bounds the
+ * report before the session sees it — the cut list's ceiling, the hunter's one
+ * per round and spawn time — so a report no round could contain is refused
+ * rather than scored.
  */
 
 /** The daily board is one screen: the day's top players. */
 const BOARD_LIMIT = 50;
+
+/**
+ * The most cut events a round can physically hold.
+ *
+ * The gusted engine builds strain in about 550 ms, so a 60 second round holds
+ * at most `floor(TUNING.roundMs / 550) = 109` cuts. The boundary accepts a
+ * little over that so a slightly miscalibrated client is flagged by the
+ * session's rate checks rather than refused as malformed; a longer list is not
+ * a report of a round at all.
+ */
+const MAX_CUT_EVENTS = 128;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -36,9 +49,9 @@ const isRivalKind = (value: unknown): value is RivalKind =>
 /**
  * One cut event from the request body, or null when a field is wrong.
  *
- * `kind` is checked here, not trusted: the base score depends on it, so a
- * client that labelled every cut `hunter` would inflate the server's score if
- * this gate did not exist (R20). Fields the contract does not name are dropped.
+ * `kind` is narrowed here so only the engine's three labels can be stored; the
+ * hunter label is then bounded by `readFinishInput`. Fields the contract does
+ * not name are dropped.
  */
 const readCutEvent = (value: unknown): CutEvent | null => {
   if (!isRecord(value)) return null;
@@ -49,7 +62,15 @@ const readCutEvent = (value: unknown): CutEvent | null => {
   return { atMs, rivalId, kind, strainHeld };
 };
 
-/** The finish body as the session takes it, or null when it is malformed. */
+/**
+ * The finish body as the session takes it, or null when it is malformed.
+ *
+ * Beyond the per-field checks, the cut list is bounded: a list longer than one
+ * round could hold is refused, and the hunter's 250-point base value is only
+ * allowed once, never before it goes up. The run is simulated in the browser,
+ * so these bounds keep the hunter label from being sprayed across a run; they
+ * cannot prove the remaining labels honest.
+ */
 const readFinishInput = (
   body: unknown,
 ): { runId: number; events: CutEvent[]; telemetry: SoloTelemetry } | null => {
@@ -60,6 +81,7 @@ const readFinishInput = (
     return null;
   }
   if (!Array.isArray(events) || !isRecord(telemetry)) return null;
+  if (events.length > MAX_CUT_EVENTS) return null;
 
   const parsedEvents: CutEvent[] = [];
   for (const event of events) {
@@ -67,6 +89,10 @@ const readFinishInput = (
     if (!parsed) return null;
     parsedEvents.push(parsed);
   }
+
+  const hunters = parsedEvents.filter((event) => event.kind === "hunter");
+  if (hunters.length > 1) return null;
+  if (hunters.some((event) => event.atMs < TUNING.hunterAtMs)) return null;
 
   const { holdMeanMs, holdSdMs, samples } = telemetry;
   if (

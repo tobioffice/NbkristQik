@@ -8,9 +8,11 @@ import request from "supertest";
  *
  * The session is mocked here; the run store and the validation heuristics have
  * their own suites. These tests pin the boundary the browser sees: identity,
- * the cache policy, the 409/400 answers, and the body checks that stop a client
- * from labelling an ordinary cut as the 250-point hunter or from shipping a
- * score of its own.
+ * the cache policy, the 409/400 answers, and the body checks that bound the cut
+ * list — its ceiling, the hunter's one-per-round and spawn-time limits — and
+ * keep the score server-only. They cannot prove the client's labels are honest:
+ * the solo evening is simulated in the browser, and over-reporting the faster
+ * (non-hunter) labels is a known limitation of that design.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -32,6 +34,7 @@ vi.mock("../../src/db/arcade.model.js", () => ({
 
 const { arcadeRouter } = await import("../../src/api/arcade.js");
 const { istStamp } = await import("../../src/games/time.js");
+const { TUNING } = await import("../../src/games/gaalipatam/tuning.js");
 
 const createApp = () => {
   const app = express();
@@ -48,6 +51,10 @@ const cut = (over: Record<string, unknown> = {}) => ({
   strainHeld: 0.8,
   ...over,
 });
+
+/** More cuts than a round could physically hold, each one individually valid. */
+const tooManyCuts = () =>
+  Array.from({ length: 129 }, (_, index) => cut({ atMs: index * 400 }));
 
 /** A well-formed finish body; `over` replaces one top-level field. */
 const report = (over: Record<string, unknown> = {}) => ({
@@ -221,6 +228,20 @@ describe("POST /api/arcade/solo/finish", () => {
       { telemetry: { samples: "200", holdMeanMs: 800, holdSdMs: 90 } },
     ],
     ["a missing hold mean", { telemetry: { samples: 200, holdSdMs: 90 } }],
+    ["more cuts than the round can hold", { events: tooManyCuts() }],
+    [
+      "a second hunter in the run",
+      {
+        events: [
+          cut({ atMs: 30_000, kind: "hunter" }),
+          cut({ atMs: 40_000, kind: "hunter" }),
+        ],
+      },
+    ],
+    [
+      "a hunter before it goes up",
+      { events: [cut({ atMs: TUNING.hunterAtMs - 1, kind: "hunter" })] },
+    ],
   ];
 
   it.each(malformed)(
@@ -237,6 +258,28 @@ describe("POST /api/arcade/solo/finish", () => {
       expect(mocks.finishSoloRun).not.toHaveBeenCalled();
     },
   );
+
+  it("accepts a report at the round's cut ceiling", async () => {
+    const events = Array.from({ length: 128 }, (_, index) =>
+      cut({ atMs: index * 400 }),
+    );
+
+    const res = await postFinish(createApp(), { events });
+
+    expect(res.status).toBe(200);
+    expect(mocks.finishSoloRun).toHaveBeenCalledOnce();
+  });
+
+  it("accepts the one hunter exactly at its spawn moment", async () => {
+    const hunter = cut({ atMs: TUNING.hunterAtMs, kind: "hunter" });
+
+    const res = await postFinish(createApp(), { events: [hunter] });
+
+    expect(res.status).toBe(200);
+    expect(mocks.finishSoloRun).toHaveBeenCalledWith(
+      expect.objectContaining({ events: [hunter] }),
+    );
+  });
 
   it("answers a database failure without caching it", async () => {
     mocks.finishSoloRun.mockRejectedValue(new Error("db down"));
