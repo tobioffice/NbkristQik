@@ -43,6 +43,11 @@ import { TUNING } from "../games/gaalipatam/tuning.js";
  * connection is anonymous until its first frame proves who it is. Identity is
  * never read from the URL: the same-origin path is the only thing in it, and it
  * must be `/api/arcade/live`.
+ *
+ * One account gets one place. The queue and the challenge rooms are keyed by
+ * user id, and a per-account claim (`engaged`) keeps a second socket from
+ * opening a second duel, taking a queue place while the account hosts a room,
+ * or hosting a room while it waits in the queue.
  */
 
 /** The same-origin path the socket is mounted on. */
@@ -112,6 +117,17 @@ const hosted = new Map<number, HostEntry>();
 
 /** The live matches, so a shutdown can stop their clocks. */
 const liveMatches = new Set<DuelMatch>();
+
+/**
+ * The accounts that are in a duel, or on their way into one.
+ *
+ * The queue and the challenge rooms are already one entry per account, but a
+ * player may hold several sockets (two tabs). This registry is the account's
+ * claim on a duel: while it holds anything, every other socket for the same
+ * account is refused a queue place, a room and a join, so one account can
+ * never end up in two matches with two stored rows.
+ */
+const engaged = new Map<number, DuelMatch | "matching">();
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -227,6 +243,10 @@ const settleMatch = async (
   for (const conn of match.conns) {
     if (conn.match === match) conn.match = null;
     if (conn.mode === "duel") conn.mode = "idle";
+    const userId = conn.userId;
+    if (userId !== null && engaged.get(userId) === match) {
+      engaged.delete(userId);
+    }
   }
 
   const duration = Math.max(0, Math.round(durationMs));
@@ -327,30 +347,39 @@ const startMatch = async (
   mode: "queue" | "link",
   code: string | null,
 ): Promise<void> => {
-  const releaseSurvivors = (): void => {
-    for (const conn of [first, second]) {
-      if (!conn.open || conn.mode !== "matching") continue;
+  const firstId = first.userId;
+  const secondId = second.userId;
+  if (firstId === null || secondId === null) return;
+
+  /** Drop the account's claim and tell any still-open socket it is idle again. */
+  const releasePair = (): void => {
+    for (const [userId, conn] of [
+      [firstId, first],
+      [secondId, second],
+    ] as const) {
+      if (engaged.get(userId) === "matching") engaged.delete(userId);
+      if (!conn.open) continue;
       conn.mode = "idle";
       conn.send({ t: "ready" });
     }
   };
 
-  first.mode = "matching";
-  second.mode = "matching";
-
-  const firstId = first.userId;
-  const secondId = second.userId;
-  if (firstId === null || secondId === null) {
-    releaseSurvivors();
+  if (engaged.has(firstId) || engaged.has(secondId)) {
+    releasePair();
     return;
   }
+
+  first.mode = "matching";
+  second.mode = "matching";
+  engaged.set(firstId, "matching");
+  engaged.set(secondId, "matching");
 
   const [firstDuelist, secondDuelist] = await Promise.all([
     resolveDuelist(firstId),
     resolveDuelist(secondId),
   ]);
   if (!first.open || !second.open) {
-    releaseSurvivors();
+    releasePair();
     return;
   }
 
@@ -387,7 +416,7 @@ const startMatch = async (
         );
       }
     }
-    releaseSurvivors();
+    releasePair();
     return;
   }
 
@@ -407,6 +436,8 @@ const startMatch = async (
   first.mode = "duel";
   second.mode = "duel";
   liveMatches.add(match);
+  engaged.set(firstId, match);
+  engaged.set(secondId, match);
 
   first.send({
     t: "matched",
@@ -471,6 +502,9 @@ const handleQueue = (conn: LiveConnection): void => {
   if (conn.mode === "duel" || conn.mode === "matching") return;
 
   const userId = conn.userId;
+  // One account, one place: a duel claim or a hosted room refuses the queue.
+  if (engaged.has(userId) || hosted.has(userId)) return;
+
   const waiting = queue.get(userId);
   if (waiting) {
     if (waiting.conn !== conn) {
@@ -483,7 +517,6 @@ const handleQueue = (conn: LiveConnection): void => {
       return;
     }
   }
-  if (conn.mode === "hosting") releaseHosting(conn);
 
   const partner = firstWaiting(userId);
   if (partner) {
@@ -504,7 +537,7 @@ const handleQueue = (conn: LiveConnection): void => {
 
 /** Leave the queue or the hosted room. A live duel is not cancellable: closing forfeits it. */
 const handleCancel = (conn: LiveConnection): void => {
-  if (conn.userId === null) return;
+  if (conn.userId === null || engaged.has(conn.userId)) return;
   if (conn.mode === "duel" || conn.mode === "matching") return;
 
   clearQueueEntry(conn.userId, conn);
@@ -522,10 +555,43 @@ const handleHost = (conn: LiveConnection, code: string): void => {
   if (conn.userId === null) return;
   if (conn.mode === "duel" || conn.mode === "matching") return;
 
-  clearQueueEntry(conn.userId, conn);
-  if (conn.mode === "hosting") releaseHosting(conn);
+  const userId = conn.userId;
+  // One account, one place: a queue place, a duel claim or a room on another
+  // socket refuses this one.
+  if (engaged.has(userId) || queue.has(userId)) return;
 
-  const room = connectChallengeOwner(code, conn.userId, Date.now());
+  const current = hosted.get(userId);
+  if (current && current.conn !== conn) return;
+  if (current && current.code === code) {
+    // A repeated host of the same room is the same wait, not a new one.
+    const room = getChallengeRoom(code, Date.now());
+    if (room) {
+      conn.send({ t: "waiting", code: room.code, expiresAt: room.expiresAt });
+      return;
+    }
+    // The room expired under its owner: drop the stale wait instead of
+    // leaving a timer for a room that no longer exists.
+    releaseHosting(conn);
+    conn.mode = "idle";
+    conn.send({ t: "no-host", code });
+    return;
+  }
+
+  const next = getChallengeRoom(code, Date.now());
+  if (!next || next.ownerId !== userId) {
+    // Only a room minted for this account can be hosted; a bad switch leaves
+    // the room it already hosts untouched.
+    conn.send({ t: "no-host", code });
+    return;
+  }
+  if (current) {
+    // The owner is moving rooms: retire the old one, so no unreachable room
+    // (whose expiry timer can no longer find it) outlives this switch.
+    deleteChallengeRoom(current.code);
+    releaseHosting(conn);
+  }
+
+  const room = connectChallengeOwner(code, userId, Date.now());
   if (!room) {
     conn.mode = "idle";
     conn.send({ t: "no-host", code });
@@ -567,14 +633,16 @@ const handleJoin = (conn: LiveConnection, code: string): void => {
   if (conn.userId === null) return;
   if (conn.mode === "duel" || conn.mode === "matching") return;
 
-  clearQueueEntry(conn.userId, conn);
-  if (conn.mode === "hosting") releaseHosting(conn);
+  const userId = conn.userId;
+  // One account, one place: a queue place, a hosted room or a duel claim
+  // refuses the join.
+  if (engaged.has(userId) || queue.has(userId) || hosted.has(userId)) return;
 
   const room = getChallengeRoom(code, Date.now());
   const owner = room ? hosted.get(room.ownerId) : undefined;
   if (
     !room ||
-    room.ownerId === conn.userId ||
+    room.ownerId === userId ||
     !room.ownerConnected ||
     !owner ||
     owner.code !== code ||
@@ -771,6 +839,7 @@ const clearLiveState = (): void => {
     if (match.forfeitTimer) clearTimeout(match.forfeitTimer);
   }
   liveMatches.clear();
+  engaged.clear();
 };
 
 /** Answer a rejected handshake with a plain HTTP response and close the socket. */
@@ -779,6 +848,22 @@ const refuseUpgrade = (socket: Duplex, status: string): void => {
     `HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
   );
   socket.destroy();
+};
+
+/**
+ * The pathname of an upgrade request target, or null when it cannot be parsed.
+ *
+ * Node's HTTP parser hands the raw target to the `upgrade` listener, and a
+ * hostile target (`//[::1`) makes `new URL` throw. A throw out of an
+ * EventEmitter listener is uncaught, so the parse is guarded here: an
+ * unparseable target is a bad client, never a reason to end the process.
+ */
+const upgradePathname = (target: string | undefined): string | null => {
+  try {
+    return new URL(target ?? "/", "http://localhost").pathname;
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -801,7 +886,11 @@ export const attachArcadeLive = (server: Server): void => {
     socket: Duplex,
     head: Buffer,
   ): void => {
-    const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
+    const pathname = upgradePathname(request.url);
+    if (pathname === null) {
+      refuseUpgrade(socket, "400 Bad Request");
+      return;
+    }
     if (pathname !== LIVE_PATH) {
       socket.destroy();
       return;
@@ -813,9 +902,19 @@ export const attachArcadeLive = (server: Server): void => {
       return;
     }
 
-    sockets.handleUpgrade(request, socket, head, (webSocket) => {
-      acceptSocket(webSocket);
-    });
+    try {
+      sockets.handleUpgrade(request, socket, head, (webSocket) => {
+        acceptSocket(webSocket);
+      });
+    } catch (e) {
+      // Nothing an unauthenticated client sends may throw out of this listener:
+      // an uncaught exception from an EventEmitter listener ends the process.
+      logger.warn(
+        "[arcade] socket upgrade failed:",
+        e instanceof Error ? e.message : e,
+      );
+      socket.destroy();
+    }
   };
 
   server.on("upgrade", onUpgrade);

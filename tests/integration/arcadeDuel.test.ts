@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect as netConnect, type AddressInfo, type Socket } from "node:net";
 import WebSocket from "ws";
 import { initDatabase } from "../../src/db/init.js";
 import { turso } from "../../src/db/db.js";
@@ -41,10 +41,12 @@ interface TestSocket {
 }
 
 let server: Server;
+let port: number;
 let socketUrl: string;
 let httpUrl: string;
 
 const sockets: WebSocket[] = [];
+const rawSockets: Socket[] = [];
 
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -217,12 +219,14 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
   const address = server.address() as AddressInfo;
-  httpUrl = `http://127.0.0.1:${address.port}`;
-  socketUrl = `ws://127.0.0.1:${address.port}/api/arcade/live`;
+  port = address.port;
+  httpUrl = `http://127.0.0.1:${port}`;
+  socketUrl = `ws://127.0.0.1:${port}/api/arcade/live`;
 });
 
 afterEach(() => {
   for (const socket of sockets.splice(0)) socket.terminate();
+  for (const socket of rawSockets.splice(0)) socket.destroy();
 });
 
 afterAll(async () => {
@@ -438,6 +442,140 @@ describe("the duel socket", () => {
     send(other, { t: "queue" });
     expect(await other.next("queued")).toMatchObject({ t: "queued" });
     await expect(quitter.next("matched", 500)).rejects.toThrow();
+  });
+
+  it("survives a malformed upgrade target", { timeout: 10_000 }, async () => {
+    const raw = netConnect(port, "127.0.0.1");
+    rawSockets.push(raw);
+    await new Promise<void>((resolve) => raw.once("connect", resolve));
+
+    const response = new Promise<string>((resolve) => {
+      let text = "";
+      raw.on("data", (chunk) => {
+        text += chunk.toString();
+      });
+      raw.on("close", () => resolve(text));
+    });
+
+    // Node hands this target to the `upgrade` listener even though `new URL`
+    // cannot parse it; an unguarded parse there would throw out of the
+    // listener and take the process down.
+    raw.write(
+      [
+        "GET //[::1 HTTP/1.1",
+        "Host: localhost",
+        "Connection: Upgrade",
+        "Upgrade: websocket",
+        "Sec-WebSocket-Version: 13",
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+        "",
+        "",
+      ].join("\r\n"),
+    );
+
+    expect(await response).toContain("400");
+
+    // The listener threw nowhere: a normal request still works afterwards.
+    const health = await fetch(`${httpUrl}/health`);
+    expect(health.status).toBe(200);
+  });
+});
+
+describe("account exclusivity", () => {
+  it(
+    "refuses a second socket's duel while the account is matched",
+    { timeout: 15_000 },
+    async () => {
+      const firstSocket = await signIn(30);
+      const secondSocket = await signIn(30);
+      const partner = await signIn(31);
+
+      send(firstSocket, { t: "queue" });
+      expect(await firstSocket.next("queued")).toMatchObject({ t: "queued" });
+      send(partner, { t: "queue" });
+      expect(
+        field<{ id: number }>(await firstSocket.next("matched"), "opponent").id,
+      ).toBe(31);
+      await partner.next("matched");
+
+      // The account is in a duel: a second tab must not open another one.
+      send(secondSocket, { t: "queue" });
+      await expect(secondSocket.next("queued", 500)).rejects.toThrow();
+
+      const lateComer = await signIn(32);
+      send(lateComer, { t: "queue" });
+      expect(await lateComer.next("queued")).toMatchObject({ t: "queued" });
+      await expect(secondSocket.next("matched", 500)).rejects.toThrow();
+
+      // Leave the live duel so it settles as void instead of a dangling clock.
+      firstSocket.socket.close();
+      partner.socket.close();
+    },
+  );
+
+  it(
+    "refuses to move a busy account between the queue and a room",
+    { timeout: 15_000 },
+    async () => {
+      // Hosting first: the queue command must not silently drop the room.
+      const ownerRoom = await postRoom(33);
+      const owner = await signIn(33);
+      send(owner, { t: "host", code: ownerRoom.code });
+      await owner.next("waiting");
+
+      send(owner, { t: "queue" });
+      await expect(owner.next("queued", 500)).rejects.toThrow();
+
+      const friend = await signIn(34);
+      send(friend, { t: "join", code: ownerRoom.code });
+      await owner.next("matched");
+      await friend.next("matched");
+      owner.socket.close();
+      friend.socket.close();
+
+      // Queued first: the host command must not silently drop the queue place.
+      const queued = await signIn(35);
+      send(queued, { t: "queue" });
+      await queued.next("queued");
+      const queuedRoom = await postRoom(35);
+      send(queued, { t: "host", code: queuedRoom.code });
+      await expect(queued.next("waiting", 500)).rejects.toThrow();
+
+      const partner = await signIn(36);
+      send(partner, { t: "queue" });
+      expect(await queued.next("matched")).toBeDefined();
+      await partner.next("matched");
+      queued.socket.close();
+      partner.socket.close();
+    },
+  );
+
+  it("re-hosting retires the earlier room", { timeout: 15_000 }, async () => {
+    const firstRoom = await postRoom(37);
+    const secondRoom = await postRoom(37);
+    const rejectedRoom = await postRoom(37);
+
+    const owner = await signIn(37);
+    send(owner, { t: "host", code: firstRoom.code });
+    expect((await owner.next("waiting")).code).toBe(firstRoom.code);
+
+    // The same socket moving rooms retires the old one instead of leaving an
+    // unreachable room whose expiry timer can no longer find it.
+    send(owner, { t: "host", code: secondRoom.code });
+    expect((await owner.next("waiting")).code).toBe(secondRoom.code);
+    expect(getChallengeRoom(firstRoom.code, Date.now())).toBeNull();
+
+    // A second socket of the same account cannot host over the first.
+    const secondSocket = await signIn(37);
+    send(secondSocket, { t: "host", code: rejectedRoom.code });
+    await expect(secondSocket.next("waiting", 500)).rejects.toThrow();
+
+    const friend = await signIn(38);
+    send(friend, { t: "join", code: secondRoom.code });
+    await owner.next("matched");
+    await friend.next("matched");
+    owner.socket.close();
+    friend.socket.close();
   });
 });
 
