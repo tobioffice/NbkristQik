@@ -1,0 +1,389 @@
+import { turso } from "./db.js";
+
+/**
+ * The arcade store: Gaalipatam's solo runs and its duels.
+ *
+ * A solo run is opened when the player starts and closed exactly once, with the
+ * score the server recomputed from the cut events. `finishArcadeRun` is a
+ * guarded update on `active` rows, so a repeated finish cannot score twice.
+ * The daily board reads each player's best finished, unflagged run and joins
+ * `registrations` for the public display name (the roll when none is set).
+ *
+ * Duels keep a win/loss record only: they never score on the board, and a
+ * live duel is settled once.
+ */
+
+const num = (value: unknown): number => Number(value ?? 0);
+
+const text = (value: unknown): string => String(value ?? "");
+
+const nullableText = (value: unknown): string | null =>
+  value == null ? null : String(value);
+
+export const initArcadeTables = async (): Promise<void> => {
+  await turso.execute(`
+    CREATE TABLE IF NOT EXISTS arcade_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      user_id INTEGER NOT NULL,
+      roll_no TEXT NOT NULL,
+      section_key TEXT,
+      section_label TEXT,
+      day_key TEXT NOT NULL,
+      week_key TEXT NOT NULL,
+      season TEXT NOT NULL,
+      score INTEGER NOT NULL DEFAULT 0,
+      cuts INTEGER NOT NULL DEFAULT 0,
+      longest_streak INTEGER NOT NULL DEFAULT 0,
+      events TEXT NOT NULL DEFAULT '[]',
+      telemetry TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL DEFAULT 'active',
+      flagged INTEGER NOT NULL DEFAULT 0,
+      flag_reason TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT
+    );
+  `);
+  await turso.execute(`
+    CREATE INDEX IF NOT EXISTS idx_arcade_runs_day
+      ON arcade_runs (game, day_key, status, score);
+  `);
+  await turso.execute(`
+    CREATE INDEX IF NOT EXISTS idx_arcade_runs_user
+      ON arcade_runs (user_id, game, day_key);
+  `);
+  await turso.execute(`
+    CREATE TABLE IF NOT EXISTS arcade_duels (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      mode TEXT NOT NULL,
+      code TEXT UNIQUE,
+      p1_id INTEGER NOT NULL,
+      p1_roll TEXT NOT NULL,
+      p2_id INTEGER NOT NULL,
+      p2_roll TEXT NOT NULL,
+      winner_id INTEGER,
+      duration_ms INTEGER,
+      status TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      finished_at TEXT
+    );
+  `);
+  await turso.execute(`
+    CREATE INDEX IF NOT EXISTS idx_arcade_duels_user
+      ON arcade_duels (p1_id, started_at);
+  `);
+  await turso.execute(`
+    CREATE INDEX IF NOT EXISTS idx_arcade_duels_user2
+      ON arcade_duels (p2_id, started_at);
+  `);
+};
+
+/** One solo run as stored, with its JSON payloads left as text. */
+export interface ArcadeRunRow {
+  id: number;
+  game: string;
+  mode: string;
+  userId: number;
+  rollNo: string;
+  sectionKey: string | null;
+  sectionLabel: string | null;
+  dayKey: string;
+  weekKey: string;
+  season: string;
+  score: number;
+  cuts: number;
+  longestStreak: number;
+  /** The cut events with their timestamps, JSON. */
+  events: string;
+  /** The pointer sample summary, JSON. */
+  telemetry: string;
+  status: "active" | "done";
+  flagged: boolean;
+  flagReason: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+const RUN_COLUMNS = `id, game, mode, user_id, roll_no, section_key, section_label,
+  day_key, week_key, season, score, cuts, longest_streak, events, telemetry,
+  status, flagged, flag_reason, started_at, finished_at`;
+
+const runFromRow = (row: Record<string, unknown>): ArcadeRunRow => ({
+  id: num(row.id),
+  game: text(row.game),
+  mode: text(row.mode),
+  userId: num(row.user_id),
+  rollNo: text(row.roll_no),
+  sectionKey: nullableText(row.section_key),
+  sectionLabel: nullableText(row.section_label),
+  dayKey: text(row.day_key),
+  weekKey: text(row.week_key),
+  season: text(row.season),
+  score: num(row.score),
+  cuts: num(row.cuts),
+  longestStreak: num(row.longest_streak),
+  events: text(row.events),
+  telemetry: text(row.telemetry),
+  status: text(row.status) === "done" ? "done" : "active",
+  flagged: num(row.flagged) === 1,
+  flagReason: nullableText(row.flag_reason),
+  startedAt: text(row.started_at),
+  finishedAt: nullableText(row.finished_at),
+});
+
+export const createArcadeRun = async (input: {
+  userId: number;
+  rollNo: string;
+  sectionKey: string | null;
+  sectionLabel: string | null;
+  dayKey: string;
+  weekKey: string;
+  season: string;
+  startedAt: string;
+}): Promise<number> => {
+  const result = await turso.execute({
+    sql: `INSERT INTO arcade_runs
+            (game, mode, user_id, roll_no, section_key, section_label, day_key,
+             week_key, season, started_at)
+          VALUES ('gaalipatam', 'solo', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      input.userId,
+      input.rollNo.toUpperCase(),
+      input.sectionKey,
+      input.sectionLabel,
+      input.dayKey,
+      input.weekKey,
+      input.season,
+      input.startedAt,
+    ],
+  });
+  return Number(result.lastInsertRowid);
+};
+
+export const getArcadeRun = async (
+  id: number,
+): Promise<ArcadeRunRow | null> => {
+  const result = await turso.execute({
+    sql: `SELECT ${RUN_COLUMNS} FROM arcade_runs WHERE id = ?`,
+    args: [id],
+  });
+  return result.rows[0] ? runFromRow(result.rows[0]) : null;
+};
+
+/**
+ * Close an active run, returning whether this call was the one that closed it.
+ *
+ * The `status = 'active'` guard is the double-finish protection: a second call
+ * changes no row, so it neither scores nor overwrites the stored result.
+ */
+export const finishArcadeRun = async (input: {
+  id: number;
+  score: number;
+  cuts: number;
+  longestStreak: number;
+  events: string;
+  telemetry: string;
+  flagged: boolean;
+  flagReason: string | null;
+}): Promise<boolean> => {
+  const result = await turso.execute({
+    sql: `UPDATE arcade_runs
+          SET score = ?, cuts = ?, longest_streak = ?, events = ?,
+              telemetry = ?, status = 'done', flagged = ?, flag_reason = ?,
+              finished_at = ?
+          WHERE id = ? AND status = 'active'`,
+    args: [
+      input.score,
+      input.cuts,
+      input.longestStreak,
+      input.events,
+      input.telemetry,
+      input.flagged ? 1 : 0,
+      input.flagReason,
+      new Date().toISOString(),
+      input.id,
+    ],
+  });
+  return Number(result.rowsAffected) === 1;
+};
+
+/**
+ * How many solo runs the player has finished that day.
+ *
+ * Flagged runs still count against the daily cap: the attempt was played even
+ * though the board will not show it.
+ */
+export const countDoneRuns = async (input: {
+  userId: number;
+  dayKey: string;
+}): Promise<number> => {
+  const result = await turso.execute({
+    sql: `SELECT COUNT(*) AS n FROM arcade_runs
+          WHERE game = 'gaalipatam' AND user_id = ? AND day_key = ?
+            AND status = 'done'`,
+    args: [input.userId, input.dayKey],
+  });
+  return num(result.rows[0]?.n);
+};
+
+/**
+ * One day's board: each player's best finished, unflagged run, best first.
+ * The public name is the registration display name, or the roll when unset.
+ */
+export const getArcadeBoard = async (input: {
+  dayKey: string;
+  limit: number;
+}): Promise<
+  { userId: number; name: string; score: number; cuts: number }[]
+> => {
+  const result = await turso.execute({
+    sql: `WITH best AS (
+            SELECT user_id, roll_no, score, cuts,
+                   ROW_NUMBER() OVER (
+                     PARTITION BY user_id
+                     ORDER BY score DESC, finished_at ASC, id ASC
+                   ) AS rn
+            FROM arcade_runs
+            WHERE game = 'gaalipatam' AND day_key = ?
+              AND status = 'done' AND flagged = 0
+          )
+          SELECT b.user_id,
+                 COALESCE(NULLIF(r.display_name, ''), b.roll_no) AS name,
+                 b.score, b.cuts
+          FROM best b
+          LEFT JOIN registrations r ON r.userId = CAST(b.user_id AS TEXT)
+          WHERE b.rn = 1
+          ORDER BY b.score DESC, b.user_id ASC
+          LIMIT ?`,
+    args: [input.dayKey, Math.max(1, Math.min(100, input.limit))],
+  });
+  return result.rows.map((row) => ({
+    userId: num(row.user_id),
+    name: text(row.name),
+    score: num(row.score),
+    cuts: num(row.cuts),
+  }));
+};
+
+/**
+ * The player's place on the same board, with how many players are on it.
+ * A player with no finished, unflagged run is ranked after every player.
+ */
+export const getArcadeRank = async (input: {
+  dayKey: string;
+  userId: number;
+}): Promise<{ rank: number; players: number }> => {
+  const result = await turso.execute({
+    sql: `WITH best AS (
+            SELECT user_id, MAX(score) AS score
+            FROM arcade_runs
+            WHERE game = 'gaalipatam' AND day_key = ?
+              AND status = 'done' AND flagged = 0
+            GROUP BY user_id
+          )
+          SELECT
+            (SELECT COUNT(*) FROM best) AS players,
+            (SELECT COUNT(*) FROM best
+              WHERE score > COALESCE(
+                (SELECT score FROM best WHERE user_id = ?), -1
+              )) AS ahead`,
+    args: [input.dayKey, input.userId],
+  });
+  const row = result.rows[0];
+  return { rank: num(row?.ahead) + 1, players: num(row?.players) };
+};
+
+/** Open a duel. `code` is the challenge code for a link match, null for queue. */
+export const createArcadeDuel = async (input: {
+  mode: "queue" | "link";
+  code: string | null;
+  p1Id: number;
+  p1Roll: string;
+  p2Id: number;
+  p2Roll: string;
+  startedAt: string;
+}): Promise<number> => {
+  const result = await turso.execute({
+    sql: `INSERT INTO arcade_duels
+            (mode, code, p1_id, p1_roll, p2_id, p2_roll, status, started_at)
+          VALUES (?, ?, ?, ?, ?, ?, 'live', ?)`,
+    args: [
+      input.mode,
+      input.code,
+      input.p1Id,
+      input.p1Roll.toUpperCase(),
+      input.p2Id,
+      input.p2Roll.toUpperCase(),
+      input.startedAt,
+    ],
+  });
+  return Number(result.lastInsertRowid);
+};
+
+/**
+ * Settle a live duel as done or void, returning whether this call settled it.
+ * The `status = 'live'` guard means a repeated end cannot rewrite the verdict.
+ */
+export const finishArcadeDuel = async (input: {
+  id: number;
+  winnerId: number | null;
+  durationMs: number;
+  status: "done" | "void";
+}): Promise<boolean> => {
+  const result = await turso.execute({
+    sql: `UPDATE arcade_duels
+          SET winner_id = ?, duration_ms = ?, status = ?, finished_at = ?
+          WHERE id = ? AND status = 'live'`,
+    args: [
+      input.winnerId,
+      input.durationMs,
+      input.status,
+      new Date().toISOString(),
+      input.id,
+    ],
+  });
+  return Number(result.rowsAffected) === 1;
+};
+
+/**
+ * A player's duel record. `streak` counts consecutive wins from the newest
+ * finished duel; a loss or a draw ends it. Draws are neither wins nor losses.
+ */
+export const getDuelRecord = async (
+  userId: number,
+): Promise<{ wins: number; losses: number; streak: number }> => {
+  const [totals, recent] = await turso.batch(
+    [
+      {
+        sql: `SELECT
+                COALESCE(SUM(CASE WHEN winner_id = ? THEN 1 ELSE 0 END), 0)
+                  AS wins,
+                COALESCE(SUM(CASE WHEN winner_id IS NOT NULL
+                  AND winner_id <> ? THEN 1 ELSE 0 END), 0) AS losses
+              FROM arcade_duels
+              WHERE status = 'done' AND (p1_id = ? OR p2_id = ?)`,
+        args: [userId, userId, userId, userId],
+      },
+      {
+        sql: `SELECT winner_id FROM arcade_duels
+              WHERE status = 'done' AND (p1_id = ? OR p2_id = ?)
+              ORDER BY COALESCE(finished_at, started_at) DESC, id DESC`,
+        args: [userId, userId],
+      },
+    ],
+    "read",
+  );
+
+  let streak = 0;
+  for (const row of recent.rows) {
+    if (row.winner_id == null || num(row.winner_id) !== userId) break;
+    streak += 1;
+  }
+
+  return {
+    wins: num(totals.rows[0]?.wins),
+    losses: num(totals.rows[0]?.losses),
+    streak,
+  };
+};
