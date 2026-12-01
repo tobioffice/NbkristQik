@@ -24,8 +24,28 @@ import { TUNING } from "./tuning.js";
  * the day's cap.
  */
 
-/** The fastest a cut can physically land under the tuning, in milliseconds. */
-const MIN_CUT_INTERVAL_MS = 1_600;
+/**
+ * The fastest cut a run can sustain over the whole round, in milliseconds.
+ *
+ * The strain rate builds a cut far quicker in a burst, so this bounds the
+ * average: more cuts than `roundMs / 1 600` cannot be played honestly.
+ */
+const SUSTAINED_CUT_INTERVAL_MS = 1_600;
+
+/**
+ * The shortest interval between two cuts the gusted engine allows, in
+ * milliseconds: strain builds at about 1.82/s under a gust, which fills the
+ * gauge in about 550 ms.
+ */
+const MIN_CUT_INTERVAL_MS = 550;
+
+/**
+ * How many cuts fit in one streak window at the physical minimum: cuts at 0,
+ * 550, ... 5 500 ms are eleven in six seconds. A window holding more than
+ * this is an impossible streak, not a lucky one.
+ */
+const MAX_STREAK_WINDOW_CUTS =
+  Math.floor(TUNING.streakWindowMs / MIN_CUT_INTERVAL_MS) + 1;
 
 /** A finished run with fewer pointer samples than this cannot be verified. */
 const MIN_TELEMETRY_SAMPLES = 30;
@@ -90,14 +110,36 @@ const unscorable = (flags: string[]): boolean =>
   flags.includes(EVENT_WINDOW_FLAG) || flags.includes(EVENT_ORDER_FLAG);
 
 /**
+ * Whether any sliding streak window holds more cuts than the engine allows.
+ *
+ * The times are sorted first, so a shuffled report cannot hide a burst from
+ * the check; each right edge shrinks its left until the span fits one
+ * `TUNING.streakWindowMs` window, and the window's count is compared with the
+ * physical maximum.
+ */
+const hasImpossibleStreak = (events: CutEvent[]): boolean => {
+  const times = events.map((event) => event.atMs).sort((a, b) => a - b);
+
+  let windowStart = 0;
+  for (let windowEnd = 0; windowEnd < times.length; windowEnd += 1) {
+    while (times[windowEnd] - times[windowStart] > TUNING.streakWindowMs) {
+      windowStart += 1;
+    }
+    if (windowEnd - windowStart + 1 > MAX_STREAK_WINDOW_CUTS) return true;
+  }
+  return false;
+};
+
+/**
  * Check a finished run and recompute its score.
  *
- * The score always comes from the sorted-in-time cut events, never from the
- * browser. Events must sit inside the round and arrive strictly in order,
- * because `scoreRun` trusts the order it is handed. The remaining checks are
- * the detection heuristics: more cuts than the strain rates allow, every hold
- * at the clamped cut strain (a real hold is always below it), no spread in the
- * hold times, and no pointer samples at all.
+ * The score always comes from the cut events, never from the browser. Events
+ * must sit inside the round and arrive strictly in order, because `scoreRun`
+ * trusts the order it is handed. The remaining checks are the detection
+ * heuristics: more cuts than the strain rates allow, more cuts inside one
+ * streak window than the engine can physically land, every hold at the
+ * clamped cut strain (a real hold is always below it), no spread in the hold
+ * times, and no pointer samples at all.
  */
 export const validateSoloRun = (input: {
   events: CutEvent[];
@@ -117,7 +159,11 @@ export const validateSoloRun = (input: {
   );
   if (!inOrder) flags.push(EVENT_ORDER_FLAG);
 
-  if (events.length * MIN_CUT_INTERVAL_MS > roundMs) flags.push("cut_rate");
+  if (events.length * SUSTAINED_CUT_INTERVAL_MS > roundMs) {
+    flags.push("cut_rate");
+  }
+
+  if (hasImpossibleStreak(events)) flags.push("impossible_streak");
 
   if (events.length > 0 && events.every((event) => event.strainHeld === 1)) {
     flags.push("perfect_holds");
@@ -174,8 +220,8 @@ export const startSoloRun = async (userId: number): Promise<SoloStart> => {
  * never score twice. A report the round could not contain answers "invalid"
  * and is not stored. Otherwise the stored score, cuts, streak and flags are
  * the server's figures, and the result reports the run's rank and the day's
- * runs left. A run past the daily cap is recorded unranked: rank 0, no board
- * read.
+ * runs left. A run past the daily cap is stored `ranked = false` so the board
+ * cannot use it, and reports rank 0 with no board read.
  */
 export const finishSoloRun = async (
   input: SoloFinishInput,
@@ -198,7 +244,7 @@ export const finishSoloRun = async (
     userId: input.userId,
     dayKey: run.dayKey,
   });
-  const unranked = done >= TUNING.runsPerDay;
+  const ranked = done < TUNING.runsPerDay;
   const flagged = validation.flags.length > 0;
 
   const closed = await finishArcadeRun({
@@ -210,12 +256,13 @@ export const finishSoloRun = async (
     telemetry: JSON.stringify(input.telemetry),
     flagged,
     flagReason: flagged ? validation.flags.join(", ") : null,
+    ranked,
   });
   if (!closed) return "stale";
 
-  const rank = unranked
-    ? { rank: 0, players: 0 }
-    : await getArcadeRank({ dayKey: run.dayKey, userId: input.userId });
+  const rank = ranked
+    ? await getArcadeRank({ dayKey: run.dayKey, userId: input.userId })
+    : { rank: 0, players: 0 };
 
   return {
     score: validation.score,

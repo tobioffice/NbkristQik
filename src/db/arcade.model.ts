@@ -6,8 +6,10 @@ import { turso } from "./db.js";
  * A solo run is opened when the player starts and closed exactly once, with the
  * score the server recomputed from the cut events. `finishArcadeRun` is a
  * guarded update on `active` rows, so a repeated finish cannot score twice.
- * The daily board reads each player's best finished, unflagged run and joins
- * `registrations` for the public display name (the roll when none is set).
+ * The daily board reads each player's best finished, unflagged, ranked run and
+ * joins `registrations` for the public display name (the roll when none is
+ * set). A fourth run of the day is stored `ranked = 0`, so it is recorded for
+ * detection without moving the board.
  *
  * Duels keep a win/loss record only: they never score on the board, and a
  * live duel is settled once.
@@ -19,6 +21,31 @@ const text = (value: unknown): string => String(value ?? "");
 
 const nullableText = (value: unknown): string | null =>
   value == null ? null : String(value);
+
+/** Column names currently on `arcade_runs` (empty for a missing table). */
+const arcadeRunColumns = async (): Promise<Set<string>> => {
+  const result = await turso.execute("PRAGMA table_info(arcade_runs)");
+  return new Set(result.rows.map((row) => String(row.name)));
+};
+
+/**
+ * `ALTER TABLE ... ADD COLUMN` only when the column is actually missing.
+ *
+ * `SCHEMA_VERSION` stays at 13: `initArcadeTables` runs unconditionally on
+ * every boot, so a dev database created before `ranked` gains it here while a
+ * fresh database gets it from the `CREATE TABLE`.
+ */
+const ensureArcadeRunColumn = async (
+  column: string,
+  definition: string,
+): Promise<void> => {
+  const columns = await arcadeRunColumns();
+  if (columns.has(column)) return;
+
+  await turso.execute(
+    `ALTER TABLE arcade_runs ADD COLUMN ${column} ${definition}`,
+  );
+};
 
 export const initArcadeTables = async (): Promise<void> => {
   await turso.execute(`
@@ -41,6 +68,7 @@ export const initArcadeTables = async (): Promise<void> => {
       status TEXT NOT NULL DEFAULT 'active',
       flagged INTEGER NOT NULL DEFAULT 0,
       flag_reason TEXT,
+      ranked INTEGER NOT NULL DEFAULT 1,
       started_at TEXT NOT NULL,
       finished_at TEXT
     );
@@ -77,6 +105,8 @@ export const initArcadeTables = async (): Promise<void> => {
     CREATE INDEX IF NOT EXISTS idx_arcade_duels_user2
       ON arcade_duels (p2_id, started_at);
   `);
+  // A database already stamped at version 13 predates the `ranked` column.
+  await ensureArcadeRunColumn("ranked", "INTEGER NOT NULL DEFAULT 1");
 };
 
 /** One solo run as stored, with its JSON payloads left as text. */
@@ -101,13 +131,15 @@ export interface ArcadeRunRow {
   status: "active" | "done";
   flagged: boolean;
   flagReason: string | null;
+  /** Whether the run may appear on the day's board (a fourth run is not). */
+  ranked: boolean;
   startedAt: string;
   finishedAt: string | null;
 }
 
 const RUN_COLUMNS = `id, game, mode, user_id, roll_no, section_key, section_label,
   day_key, week_key, season, score, cuts, longest_streak, events, telemetry,
-  status, flagged, flag_reason, started_at, finished_at`;
+  status, flagged, flag_reason, ranked, started_at, finished_at`;
 
 const runFromRow = (row: Record<string, unknown>): ArcadeRunRow => ({
   id: num(row.id),
@@ -128,6 +160,7 @@ const runFromRow = (row: Record<string, unknown>): ArcadeRunRow => ({
   status: text(row.status) === "done" ? "done" : "active",
   flagged: num(row.flagged) === 1,
   flagReason: nullableText(row.flag_reason),
+  ranked: num(row.ranked) === 1,
   startedAt: text(row.started_at),
   finishedAt: nullableText(row.finished_at),
 });
@@ -186,12 +219,14 @@ export const finishArcadeRun = async (input: {
   telemetry: string;
   flagged: boolean;
   flagReason: string | null;
+  /** A fourth run of the day is stored unranked and cannot move the board. */
+  ranked: boolean;
 }): Promise<boolean> => {
   const result = await turso.execute({
     sql: `UPDATE arcade_runs
           SET score = ?, cuts = ?, longest_streak = ?, events = ?,
               telemetry = ?, status = 'done', flagged = ?, flag_reason = ?,
-              finished_at = ?
+              ranked = ?, finished_at = ?
           WHERE id = ? AND status = 'active'`,
     args: [
       input.score,
@@ -201,6 +236,7 @@ export const finishArcadeRun = async (input: {
       input.telemetry,
       input.flagged ? 1 : 0,
       input.flagReason,
+      input.ranked ? 1 : 0,
       new Date().toISOString(),
       input.id,
     ],
@@ -228,8 +264,9 @@ export const countDoneRuns = async (input: {
 };
 
 /**
- * One day's board: each player's best finished, unflagged run, best first.
- * The public name is the registration display name, or the roll when unset.
+ * One day's board: each player's best finished, unflagged, ranked run, best
+ * first. The public name is the registration display name, or the roll when
+ * unset.
  */
 export const getArcadeBoard = async (input: {
   dayKey: string;
@@ -246,7 +283,7 @@ export const getArcadeBoard = async (input: {
                    ) AS rn
             FROM arcade_runs
             WHERE game = 'gaalipatam' AND day_key = ?
-              AND status = 'done' AND flagged = 0
+              AND status = 'done' AND flagged = 0 AND ranked = 1
           )
           SELECT b.user_id,
                  COALESCE(NULLIF(r.display_name, ''), b.roll_no) AS name,
@@ -268,7 +305,8 @@ export const getArcadeBoard = async (input: {
 
 /**
  * The player's place on the same board, with how many players are on it.
- * A player with no finished, unflagged run is ranked after every player.
+ * A player with no finished, unflagged, ranked run is ranked after every
+ * player.
  */
 export const getArcadeRank = async (input: {
   dayKey: string;
@@ -279,7 +317,7 @@ export const getArcadeRank = async (input: {
             SELECT user_id, MAX(score) AS score
             FROM arcade_runs
             WHERE game = 'gaalipatam' AND day_key = ?
-              AND status = 'done' AND flagged = 0
+              AND status = 'done' AND flagged = 0 AND ranked = 1
             GROUP BY user_id
           )
           SELECT

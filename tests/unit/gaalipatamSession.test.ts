@@ -162,6 +162,23 @@ describe("validateSoloRun event checks", () => {
       validateSoloRun({ events: nine, telemetry: flat, roundMs: 60_000 }).flags,
     ).not.toContain("constant_input");
   });
+
+  it("flags impossible streaks but allows the physical maximum", () => {
+    const burst = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        atMs: i * 500,
+        rivalId: `r${i}`,
+        kind: "rival" as const,
+        strainHeld: 0.4,
+      }));
+
+    expect(
+      validateSoloRun({ events: burst(12), telemetry, roundMs: 60_000 }).flags,
+    ).toContain("impossible_streak");
+    expect(
+      validateSoloRun({ events: burst(11), telemetry, roundMs: 60_000 }).flags,
+    ).not.toContain("impossible_streak");
+  });
 });
 
 describe("finishSoloRun", () => {
@@ -196,8 +213,11 @@ describe("finishSoloRun", () => {
       events,
       telemetry: { samples: 200, holdMeanMs: 800, holdSdMs: 90 },
     });
-    expect(result).toMatchObject({ runsLeft: 0 });
+    expect(result).toMatchObject({ rank: 0, players: 0, runsLeft: 0 });
     expect(mocks.getArcadeRank).not.toHaveBeenCalled();
+    expect(mocks.finishArcadeRun).toHaveBeenCalledWith(
+      expect.objectContaining({ ranked: false }),
+    );
   });
 
   it("is stale when the run is missing or belongs to another player", async () => {
@@ -275,7 +295,28 @@ describe("finishSoloRun", () => {
       telemetry: JSON.stringify(telemetry),
       flagged: false,
       flagReason: null,
+      ranked: true,
     });
+  });
+
+  it("ranks a first run and stores it as ranked", async () => {
+    mocks.getArcadeRun.mockResolvedValueOnce(activeRun);
+    const result = await finishSoloRun({
+      userId: 7,
+      runId: 41,
+      events,
+      telemetry,
+    });
+    expect(result).toMatchObject({
+      score: 250,
+      rank: 2,
+      players: 5,
+      runsLeft: 2,
+      flagged: false,
+    });
+    expect(mocks.finishArcadeRun).toHaveBeenCalledWith(
+      expect.objectContaining({ ranked: true }),
+    );
   });
 
   it("stores a flagged run for the detection list", async () => {
@@ -296,7 +337,11 @@ describe("finishSoloRun", () => {
       flagged: true,
     });
     expect(mocks.finishArcadeRun).toHaveBeenCalledWith(
-      expect.objectContaining({ flagged: true, flagReason: "perfect_holds" }),
+      expect.objectContaining({
+        flagged: true,
+        flagReason: "perfect_holds",
+        ranked: true,
+      }),
     );
   });
 });

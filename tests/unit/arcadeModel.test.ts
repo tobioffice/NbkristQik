@@ -1,6 +1,7 @@
 // tests/unit/arcadeModel.test.ts
 import { beforeEach, describe, expect, it } from "vitest";
 import { initDatabase } from "../../src/db/init.js";
+import { turso } from "../../src/db/db.js";
 import { upsertRegistration } from "../../src/db/registration.model.js";
 import {
   countDoneRuns,
@@ -12,6 +13,7 @@ import {
   getArcadeRank,
   getArcadeRun,
   getDuelRecord,
+  initArcadeTables,
 } from "../../src/db/arcade.model.js";
 
 beforeEach(async () => {
@@ -33,6 +35,7 @@ describe("arcade runs", () => {
     expect(await getArcadeRun(id)).toMatchObject({
       status: "active",
       score: 0,
+      ranked: true,
     });
     expect(
       await finishArcadeRun({
@@ -44,6 +47,7 @@ describe("arcade runs", () => {
         telemetry: "{}",
         flagged: false,
         flagReason: null,
+        ranked: true,
       }),
     ).toBe(true);
     expect(await getArcadeRun(id)).toMatchObject({
@@ -80,6 +84,7 @@ describe("arcade runs", () => {
       telemetry: "{}",
       flagged: false,
       flagReason: null,
+      ranked: true,
     };
     expect(await finishArcadeRun(input)).toBe(true);
     expect(await finishArcadeRun({ ...input, score: 9_999 })).toBe(false);
@@ -107,6 +112,7 @@ const finishRun = async (
   id: number,
   score: number,
   cuts = 1,
+  ranked = true,
 ): Promise<void> => {
   await finishArcadeRun({
     id,
@@ -117,6 +123,7 @@ const finishRun = async (
     telemetry: "{}",
     flagged: false,
     flagReason: null,
+    ranked,
   });
 };
 
@@ -154,6 +161,7 @@ describe("arcade board", () => {
       telemetry: "{}",
       flagged: true,
       flagReason: "cut_rate",
+      ranked: true,
     });
 
     expect(await getArcadeBoard({ dayKey: "2026-12-02", limit: 10 })).toEqual([
@@ -164,6 +172,91 @@ describe("arcade board", () => {
       rank: 2,
       players: 2,
     });
+  });
+
+  it("keeps an unranked fourth run off the board and out of the rank", async () => {
+    const first = await runOnDay({
+      userId: 12,
+      rollNo: "23KB1A0603",
+      dayKey: "2026-12-03",
+    });
+    await finishRun(first, 800);
+
+    const fourth = await runOnDay({
+      userId: 12,
+      rollNo: "23KB1A0603",
+      dayKey: "2026-12-03",
+    });
+    await finishRun(fourth, 9_999, 9, false);
+
+    expect(await getArcadeRun(first)).toMatchObject({ ranked: true });
+    expect(await getArcadeRun(fourth)).toMatchObject({ ranked: false });
+    expect(await getArcadeBoard({ dayKey: "2026-12-03", limit: 10 })).toEqual([
+      { userId: 12, name: "23KB1A0603", score: 800, cuts: 1 },
+    ]);
+    expect(await getArcadeRank({ dayKey: "2026-12-03", userId: 12 })).toEqual({
+      rank: 1,
+      players: 1,
+    });
+  });
+
+  it("stores the first three runs of the day as ranked", async () => {
+    const ids: number[] = [];
+    for (const score of [100, 200, 300]) {
+      const id = await runOnDay({
+        userId: 13,
+        rollNo: "23KB1A0604",
+        dayKey: "2026-12-04",
+      });
+      ids.push(id);
+      await finishRun(id, score);
+    }
+
+    for (const id of ids) {
+      expect(await getArcadeRun(id)).toMatchObject({ ranked: true });
+    }
+    expect(await countDoneRuns({ userId: 13, dayKey: "2026-12-04" })).toBe(3);
+    expect(await getArcadeBoard({ dayKey: "2026-12-04", limit: 10 })).toEqual([
+      { userId: 13, name: "23KB1A0604", score: 300, cuts: 1 },
+    ]);
+  });
+});
+
+describe("arcade schema", () => {
+  it("adds the ranked column to a database created before it", async () => {
+    await turso.execute("DROP TABLE arcade_runs");
+    await turso.execute(`
+      CREATE TABLE arcade_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        game TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        user_id INTEGER NOT NULL,
+        roll_no TEXT NOT NULL,
+        section_key TEXT,
+        section_label TEXT,
+        day_key TEXT NOT NULL,
+        week_key TEXT NOT NULL,
+        season TEXT NOT NULL,
+        score INTEGER NOT NULL DEFAULT 0,
+        cuts INTEGER NOT NULL DEFAULT 0,
+        longest_streak INTEGER NOT NULL DEFAULT 0,
+        events TEXT NOT NULL DEFAULT '[]',
+        telemetry TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'active',
+        flagged INTEGER NOT NULL DEFAULT 0,
+        flag_reason TEXT,
+        started_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+    `);
+
+    await initArcadeTables();
+
+    const columns = await turso.execute("PRAGMA table_info(arcade_runs)");
+    const ranked = columns.rows.find((row) => row.name === "ranked");
+    expect(ranked).toBeDefined();
+    expect(String(ranked?.notnull)).toBe("1");
+    expect(String(ranked?.dflt_value)).toBe("1");
   });
 });
 
