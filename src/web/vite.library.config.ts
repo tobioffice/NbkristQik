@@ -48,9 +48,13 @@ export default defineConfig({
     },
   },
   server: {
-    // local dev: the API runs from the repo root
+    // local dev: the API runs from the repo root. `ws` forwards the duel's
+    // `/api/arcade/live` upgrade through the same proxy as the REST calls.
     proxy: {
-      "/api": "http://localhost:3000",
+      "/api": {
+        target: "http://localhost:3000",
+        ws: true,
+      },
     },
   },
 });

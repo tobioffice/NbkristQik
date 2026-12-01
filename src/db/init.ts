@@ -8,6 +8,7 @@ import { initLibraryTables } from "./library.model.js";
 import { initPaperTables } from "./paper.model.js";
 import { initUserSettingsTable } from "./userSettings.model.js";
 import { initChatModerationTables } from "./chatModeration.model.js";
+import { initArcadeTables } from "./arcade.model.js";
 import {
   initGameTables,
   repairDuelAttempts,
@@ -59,10 +60,11 @@ import { logger } from "../config/logger.js";
  * Version 11 adds chat regulation: the settings, the blocked-word list, the
  * muted/banned users, the message-id trail and the action log. Version 12 adds
  * the day index on game_scores that the channel's live daily board reads.
- * Every table is CREATE IF NOT EXISTS, so an older database only needs the
- * stamp.
+ * Version 13 adds the arcade: Gaalipatam's solo runs and its duels (see
+ * arcade.model.ts). Every table is CREATE IF NOT EXISTS, so an older database
+ * only needs the stamp.
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 /** Reads the database's user_version, treating a missing row as 0. */
 const readSchemaVersion = async (): Promise<number> => {
@@ -296,6 +298,7 @@ export const initDatabase = async () => {
   await initUserSettingsTable();
   await initChatModerationTables();
   await initGameTables();
+  await initArcadeTables();
   await seedGameQuestions();
   const repairedDuelRuns = await repairDuelAttempts();
   if (repairedDuelRuns > 0) {

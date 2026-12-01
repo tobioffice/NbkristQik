@@ -197,6 +197,9 @@ their points. A run is one finished daily quiz attempt; a duel is not one.
 ## Production deployment
 
 The bot runs as the `nbkristqik` **systemd** service on the production server.
+The host also needs the arcade duel's nginx upgrade location before the first
+deploy; see the live-duel block under
+[Security boundaries](#security-boundaries).
 The server has very little RAM, so the TypeScript build runs on the deploy
 machine and only `dist/` and the built static surfaces are shipped:
 
@@ -581,6 +584,52 @@ were stored.
 
   Run `nginx -t` and reload after adding it. If the monitor host moves, update
   the address here as well as its DNS.
+
+- The arcade duel runs over a WebSocket at `/api/arcade/live`, so the same
+  `checker.tobioffice.online` server needs an upgrade location beside the
+  `/internal/` block (also before `location /`). Without it nginx drops the
+  upgrade at the handshake, or a live duel dies on the default 60 s read
+  timeout. Add this and reload:
+
+  ```nginx
+  location /api/arcade/live {
+      proxy_pass http://127.0.0.1:3000;
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_read_timeout 3600s;
+      proxy_connect_timeout 5s;
+  }
+  ```
+
+  Run `nginx -t` and reload after adding it, like the `/internal/` block.
+
+  The app already bounds the endpoint: one account may hold four sockets, an
+  authenticated socket with no queue, room or match is closed after two
+  minutes, a socket that misses two 3-second heartbeats is terminated, and a
+  finished duel's socket is closed after its verdict. nginx is the
+  network-level backstop for unauthenticated handshakes, so cap connections
+  and handshake rate per address. The zones live in the `http` block and the
+  limits go inside the location above:
+
+  ```nginx
+  # http block, beside the other limit zones
+  limit_conn_zone $binary_remote_addr zone=arcade_live_conn:10m;
+  limit_req_zone  $binary_remote_addr zone=arcade_live_req:10m rate=10r/s;
+
+  # inside location /api/arcade/live
+  limit_conn arcade_live_conn 8;
+  limit_req  zone=arcade_live_req burst=20 nodelay;
+  ```
+
+  The upgrade request counts once against `limit_req`; the connection stays
+  open after that. Sizing is per host: eight concurrent sockets per address
+  suits a campus NAT, and 10 handshakes a second with a short burst does not
+  interfere with two students duelling from the same network.
 
 - The unit runs as `qik-uptime` with `ProtectHome=true`, `ProtectSystem=strict`,
   an empty capability set, `NoNewPrivileges` and a state directory it owns.

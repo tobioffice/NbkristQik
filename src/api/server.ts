@@ -51,6 +51,8 @@ import { gamesRouter } from "./games.js";
 import { gameLiveRouter } from "./gameLive.js";
 import { gameRunsRouter } from "./gameRuns.js";
 import { gamesPlayRouter } from "./gamesPlay.js";
+import { arcadeRouter } from "./arcade.js";
+import { attachArcadeLive } from "./arcadeLive.js";
 import { rankRouter } from "./rank.js";
 import { verificationRouter } from "./verification.js";
 import { libraryRouter } from "./library.js";
@@ -376,6 +378,10 @@ app.use("/api", gameRunsRouter);
 // The daily run itself, played inside the Mini App. The bot keeps its own
 // chat copy; both surfaces read and write the same attempt row.
 app.use("/api", gamesPlayRouter);
+
+// The arcade's solo evening: open a run, report its cuts, and read the day's
+// board. The server recomputes the score; the browser's number is never trusted.
+app.use("/api", arcadeRouter);
 
 // Report endpoints: identity-authenticated; submits rate-limited per account
 // and further throttled per user in the service (20 s gate, fail-open).
@@ -1010,6 +1016,9 @@ export const startServer = () => {
       `🚀 API Server listening on ${HOST}:${port} with security enabled`,
     );
   });
+  // The live duel rides this server's `upgrade` event: one same-origin socket
+  // path beside the REST API, no second public port.
+  attachArcadeLive(server);
   server.on("error", (e) => {
     logger.error("[API] server error:", e);
   });

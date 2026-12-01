@@ -22,7 +22,9 @@ export type Section =
   | "verify"
   | "papers"
   | "issues"
-  | "library";
+  | "library"
+  | "gaali"
+  | "duel";
 
 export interface Route {
   section: Section;
@@ -32,6 +34,8 @@ export interface Route {
   mine: boolean;
   /** The opened run, for #/runs/<id>. */
   run?: string | null;
+  /** The opened duel room, for #/duel/<code>. */
+  code?: string | null;
 }
 
 /** The first screen: the roll form, the one thing the bot cannot do faster. */
@@ -42,10 +46,11 @@ export const HOME_ROUTE: Route = {
 };
 
 /**
- * The hidden `papers`, `games`, `play` and `verify` pages are routable by
- * direct link but are not in the shell's tab rail: an intake form, the league
- * board opened from the channel, today's run opened from the home banner, and
- * the roll-verification screen its Verify button opens.
+ * The hidden `papers`, `games`, `play`, `verify`, `gaali` and `duel` pages are
+ * routable by direct link but are not in the shell's tab rail: an intake form,
+ * the league board opened from the channel, today's run opened from the home
+ * banner, the roll-verification screen its Verify button opens, and the arcade's
+ * evening and duel, opened from the home banner or a challenge link.
  */
 const SECTIONS: Section[] = [
   "profile",
@@ -57,14 +62,17 @@ const SECTIONS: Section[] = [
   "papers",
   "issues",
   "library",
+  "gaali",
+  "duel",
 ];
 
 const isSection = (value: string): value is Section =>
   (SECTIONS as string[]).includes(value);
 
 /**
- * A section path — `rank`, `/issues`, `issues/new`, `issues/QIK-0007` — as a
- * route. Anything unrecognised is the first screen, never a blank sheet.
+ * A section path — `rank`, `/issues`, `issues/new`, `issues/QIK-0007`,
+ * `duel/ABC123` — as a route. Anything unrecognised is the first screen, never
+ * a blank sheet.
  */
 export const parseRoutePath = (path: string): Route => {
   const parts = path.split("/").filter(Boolean);
@@ -76,6 +84,7 @@ export const parseRoutePath = (path: string): Route => {
       issue: null,
       mine: false,
       ...(head === "runs" && parts[1] ? { run: decodePart(parts[1]) } : {}),
+      ...(head === "duel" && parts[1] ? { code: decodePart(parts[1]) } : {}),
     };
   }
 
@@ -121,6 +130,9 @@ export const hashFor = (route: Route): string => {
   if (route.section === "runs" && route.run) {
     return `#/runs/${encodeURIComponent(route.run)}`;
   }
+  if (route.section === "duel" && route.code) {
+    return `#/duel/${encodeURIComponent(route.code)}`;
+  }
   if (route.section !== "issues") return `#/${route.section}`;
   if (route.issue) return `#/issues/${encodeURIComponent(route.issue)}`;
   return route.mine ? "#/issues" : "#/issues/new";
@@ -159,9 +171,10 @@ export const takePageLink = (href: string): PageLink | null => {
  *
  * `https://t.me/<bot>?startapp=rank` opens the Main Mini App in the current
  * chat and hands it `start_param=rank`. The value is a route with underscores
- * in place of slashes (`issues_new`), because Telegram links only accept
- * letters, digits, underscores and hyphens. The parameter is removed from the
- * address bar like `?page=`, so a later tab tap is not overruled by it.
+ * in place of slashes (`issues_new`, `duel_ABC123`), because Telegram links
+ * only accept letters, digits, underscores and hyphens. The parameter is
+ * removed from the address bar like `?page=`, so a later tab tap is not
+ * overruled by it.
  */
 export const takeStartParam = (
   href: string,

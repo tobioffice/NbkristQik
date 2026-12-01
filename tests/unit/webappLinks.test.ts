@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   APP_WEBAPP_URL,
   appDirectLink,
+  appPageUrl,
   LEADERBOARD_WEBAPP_URL,
   LIBRARY_WEBAPP_URL,
   PAPER_INTAKE_WEBAPP_URL,
@@ -59,6 +60,17 @@ describe("a group's direct link", () => {
     );
     expect(appDirectLink("profile")).toBe(
       "https://t.me/NbkristQik_bot?startapp=profile",
+    );
+  });
+
+  it("targets the arcade game and the duel", () => {
+    expect(appPageUrl("gaali", "web_app")).toBe(`${APP_WEBAPP_URL}?page=gaali`);
+    expect(appPageUrl("duel", "web_app")).toBe(`${APP_WEBAPP_URL}?page=duel`);
+    expect(appDirectLink("gaali")).toBe(
+      "https://t.me/NbkristQik_bot?startapp=gaali",
+    );
+    expect(appDirectLink("duel")).toBe(
+      "https://t.me/NbkristQik_bot?startapp=duel",
     );
   });
 
