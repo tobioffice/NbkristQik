@@ -52,6 +52,7 @@ import { gameLiveRouter } from "./gameLive.js";
 import { gameRunsRouter } from "./gameRuns.js";
 import { gamesPlayRouter } from "./gamesPlay.js";
 import { arcadeRouter } from "./arcade.js";
+import { attachArcadeLive } from "./arcadeLive.js";
 import { rankRouter } from "./rank.js";
 import { verificationRouter } from "./verification.js";
 import { libraryRouter } from "./library.js";
@@ -1015,6 +1016,9 @@ export const startServer = () => {
       `🚀 API Server listening on ${HOST}:${port} with security enabled`,
     );
   });
+  // The live duel rides this server's `upgrade` event: one same-origin socket
+  // path beside the REST API, no second public port.
+  attachArcadeLive(server);
   server.on("error", (e) => {
     logger.error("[API] server error:", e);
   });

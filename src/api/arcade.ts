@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { logger } from "../config/logger.js";
 import { getArcadeBoard, getArcadeRank } from "../db/arcade.model.js";
 import type { RivalKind } from "../games/gaalipatam/rules.js";
+import { createChallengeRoom } from "../games/gaalipatam/rooms.js";
 import {
   finishSoloRun,
   startSoloRun,
@@ -186,6 +187,27 @@ arcadeRouter.post(
     }
   },
 );
+
+/**
+ * Mint a private duel room for a challenge link.
+ *
+ * The room lives in memory for ten minutes and its code is what the owner
+ * shares; the owner's socket claims it with `host`, and a friend's `join`
+ * opens the match. Minting is per-account, so a caller must prove identity.
+ */
+arcadeRouter.post("/arcade/duel/rooms", async (req: Request, res: Response) => {
+  res.set("Cache-Control", "private, no-store");
+  try {
+    const caller = requireIdentity(req, res);
+    if (!caller) return;
+
+    const room = createChallengeRoom(Number(caller.userId), Date.now());
+    res.json({ success: true, ...room });
+  } catch (e) {
+    logger.error("[arcade] duel room create failed:", e);
+    internalError(res);
+  }
+});
 
 /**
  * The day's board plus the caller's own place on it.
