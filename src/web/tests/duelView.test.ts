@@ -60,6 +60,50 @@ describe("DuelView", () => {
     expect(html).not.toContain("<canvas");
   });
 
+  it("lets the owner share or copy the waiting room's link again", () => {
+    const link = "https://t.me/NbkristQik_bot?startapp=duel_a1b2c3d4";
+    const html = render(
+      { kind: "waiting", code: "a1b2c3d4", expiresAt: 0, link },
+      { onShare: noop, onCopy: noop },
+    );
+    expect(html).toContain(link);
+    expect(html).toContain("Share the link");
+    expect(html).toContain("Copy link");
+    expect(html).toContain("Close the room");
+  });
+
+  it("answers a share attempt on the waiting room", () => {
+    const html = render(
+      {
+        kind: "waiting",
+        code: "a1b2c3d4",
+        expiresAt: 0,
+        link: "https://t.me/NbkristQik_bot?startapp=duel_a1b2c3d4",
+        shareNote: "copied",
+      },
+      { onShare: noop, onCopy: noop },
+    );
+    expect(html).toContain("Link copied.");
+
+    const failed = render(
+      {
+        kind: "waiting",
+        code: "a1b2c3d4",
+        expiresAt: 0,
+        link: "https://t.me/NbkristQik_bot?startapp=duel_a1b2c3d4",
+        shareNote: "share-failed",
+      },
+      { onShare: noop, onCopy: noop },
+    );
+    expect(failed).toContain("Sharing isn");
+  });
+
+  it("offers no share buttons when the link is unknown", () => {
+    const html = render({ kind: "waiting", code: "a1b2c3d4", expiresAt: 0 });
+    expect(html).not.toContain("Share the link");
+    expect(html).not.toContain("Copy link");
+  });
+
   it("renders the live sky through its slot", () => {
     const html = render(
       { kind: "live", opponent: "Meera" },

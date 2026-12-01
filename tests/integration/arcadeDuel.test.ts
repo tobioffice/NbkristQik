@@ -8,6 +8,7 @@ import { upsertRegistration } from "../../src/db/registration.model.js";
 import { getDuelRecord } from "../../src/db/arcade.model.js";
 import { app } from "../../src/api/server.js";
 import { attachArcadeLive } from "../../src/api/arcadeLive.js";
+import { appDirectLink } from "../../src/constants/webapp.js";
 import {
   createChallengeRoom,
   getChallengeRoom,
@@ -194,7 +195,7 @@ const waitForRow = async (
 
 const postRoom = async (
   userId: number,
-): Promise<{ code: string; expiresAt: number }> => {
+): Promise<{ code: string; expiresAt: number; link: string }> => {
   const response = await fetch(
     `${httpUrl}/api/arcade/duel/rooms?userId=${userId}`,
     { method: "POST" },
@@ -204,8 +205,12 @@ const postRoom = async (
     success: boolean;
     code: string;
     expiresAt: number;
+    link: string;
   };
   expect(body.success).toBe(true);
+  // The link is built server-side from the bot username (R24): the browser is
+  // handed it, never composed it. Pin the exact direct link the code would open.
+  expect(body.link).toBe(appDirectLink(`duel/${body.code}`));
   return body;
 };
 

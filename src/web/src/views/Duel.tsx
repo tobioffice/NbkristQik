@@ -24,6 +24,7 @@ import {
   type DuelMotion,
   type DuelPair,
   type DuelSession,
+  type MintedDuelRoom,
 } from "../gaali/live";
 import { haptic, useClosingConfirmation } from "../telegram";
 import { useTelegramIdentity } from "../useTelegramIdentity";
@@ -47,6 +48,9 @@ import { useTelegramIdentity } from "../useTelegramIdentity";
 /** A duel's outcome, as the server's `end` names it. */
 export type DuelOutcome = "win" | "loss" | "draw";
 
+/** The last answer the waiting room's share or copy attempt gave. */
+export type DuelShareNote = "copied" | "share-failed" | "copy-failed";
+
 /** What the pure view draws. */
 export type DuelViewState =
   | {
@@ -56,7 +60,15 @@ export type DuelViewState =
       /** A queue-side note, e.g. a challenge link that did not open. */
       note?: string | null;
     }
-  | { kind: "waiting"; code: string; expiresAt: number }
+  | {
+      kind: "waiting";
+      code: string;
+      expiresAt: number;
+      /** The shareable link the server minted, when this screen knows it. */
+      link?: string;
+      /** The last share attempt's answer, shown under the link. */
+      shareNote?: DuelShareNote;
+    }
   | { kind: "live"; opponent: string }
   | {
       kind: "done";
@@ -77,19 +89,21 @@ export type DuelViewState =
 
 export interface DuelViewProps {
   view: DuelViewState;
+  /** Leave the queue or close the room, and go home. */
+  onCancel: () => void;
+  /** Fly the solo evening: the fallback when there is nobody to duel. */
+  onSolo: () => void;
   /** The live sky's slot; only the browser wrapper fills it. */
   sky?: ReactNode;
-  /** Leave the queue or close the room, and go home. */
-  onCancel?: () => void;
-  /** Fly the solo evening: the fallback when there is nobody to duel. */
-  onSolo?: () => void;
   /** Mint and share a challenge link, then open its room. */
   onChallenge?: () => void;
   /** Queue for another duel after the verdict. */
   onAgain?: () => void;
+  /** Re-open the client's share sheet for the waiting room's link. */
+  onShare?: () => void;
+  /** Copy the waiting room's link. */
+  onCopy?: () => void;
 }
-
-const noop = (): void => undefined;
 
 /** "0:34": the duel's running time, in the register's tabular figures. */
 const formatClock = (durationMs: number): string => {
@@ -115,6 +129,13 @@ const OUTCOME_NOTE: Record<DuelOutcome, string> = {
   draw: "The clock ran out with both lines whole.",
 };
 
+/** What the waiting room's share buttons say about their last attempt. */
+const SHARE_NOTE: Record<DuelShareNote, string> = {
+  copied: "Link copied. Send it to a friend.",
+  "share-failed": "Sharing isn't available here. Copy the link instead.",
+  "copy-failed": "The clipboard refused. Select the link and copy it.",
+};
+
 const Head = ({ title, note }: { title: string; note?: string }) => (
   <div className="page-head">
     <h2 className="page-title">{title}</h2>
@@ -137,11 +158,13 @@ const ResultRow = ({ label, value }: { label: string; value: string }) => (
  */
 export const DuelView = ({
   view,
+  onCancel,
+  onSolo,
   sky = null,
-  onCancel = noop,
-  onSolo = noop,
   onChallenge,
   onAgain,
+  onShare,
+  onCopy,
 }: DuelViewProps) => {
   if (view.kind === "needs-telegram") {
     return (
@@ -212,6 +235,37 @@ export const DuelView = ({
             <div className="profile-group">
               <ResultRow label="Room code" value={view.code} />
             </div>
+            {view.link ? (
+              <>
+                <p
+                  className="hint-line"
+                  style={{ marginTop: 10, overflowWrap: "anywhere" }}
+                >
+                  {view.link}
+                </p>
+                {view.shareNote ? (
+                  <p className="hint-line" style={{ marginTop: 6 }}>
+                    {SHARE_NOTE[view.shareNote]}
+                  </p>
+                ) : null}
+                <div className="btn-row">
+                  {onShare ? (
+                    <button className="btn-ink" type="button" onClick={onShare}>
+                      Share the link
+                    </button>
+                  ) : null}
+                  {onCopy ? (
+                    <button
+                      className="btn-outline"
+                      type="button"
+                      onClick={onCopy}
+                    >
+                      Copy link
+                    </button>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
             <p className="hint-line" style={{ marginTop: 10 }}>
               {minutesLeft > 0
                 ? `The room stays open for ${minutesLeft} more minutes.`
@@ -386,8 +440,10 @@ const sceneOf = (
     hunter: null,
     hunterStrain: null,
     nowMs,
+    // The duel client renders snapshots, not a weather simulation: a gust is
+    // never painted, and the "gust imminent" telegraph must not fire.
     gusting: false,
-    gustInMs: 0,
+    gustInMs: Number.POSITIVE_INFINITY,
   };
 };
 
@@ -456,34 +512,67 @@ const DuelSky = ({ read, startedAtMs, width, height }: DuelSkyProps) => {
 };
 
 /**
- * Share the challenge link through the client's share sheet, or copy it when
- * there is no sheet (a desktop browser).
+ * Hand the challenge link to the client's own share sheet.
  *
- * The link is the server's (R24); this only hands it to the phone's own share
- * UI. A sheet the player cancels falls through to the clipboard, so the link
- * is still in hand for a chat.
+ * The link is the server's (R24); this only opens the phone's share UI with it.
+ * False means the client has no sheet or the player cancelled it, so the
+ * caller can still fall back to the clipboard or offer the buttons again.
  */
-const shareLink = async (link: string): Promise<void> => {
+const shareThroughSheet = async (link: string): Promise<boolean> => {
   try {
-    if (typeof navigator !== "undefined" && navigator.share) {
-      await navigator.share({
-        title: "Gaalipatam",
-        text: "Join my Sankranti duel.",
-        url: link,
-      });
-      return;
-    }
+    if (typeof navigator === "undefined" || !navigator.share) return false;
+    await navigator.share({
+      title: "Gaalipatam",
+      text: "Join my Sankranti duel.",
+      url: link,
+    });
+    return true;
   } catch {
-    // a cancelled sheet or a client without one: try the clipboard
-  }
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      await navigator.clipboard.writeText(link);
-    }
-  } catch {
-    // nothing left to try; the room stays open and the code is on the screen
+    return false;
   }
 };
+
+/** Copy the challenge link; false when the browser refuses the clipboard. */
+const copyLink = async (link: string): Promise<boolean> => {
+  try {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return false;
+    await navigator.clipboard.writeText(link);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Where this tab remembers the link it minted, for a reload of the room. */
+const INVITE_KEY = "gaalipatam.duel.invite.";
+
+/** Keep the minted link so the owner can share it again after a reload. */
+const storeInvite = (room: MintedDuelRoom): void => {
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(INVITE_KEY + room.code, room.link);
+    }
+  } catch {
+    // a private-mode store: the in-memory invite still covers this tab
+  }
+};
+
+/** The link this tab minted for `code`, when the page was reloaded. */
+const readStoredInvite = (code: string): string | null => {
+  try {
+    if (typeof sessionStorage === "undefined") return null;
+    return sessionStorage.getItem(INVITE_KEY + code);
+  } catch {
+    return null;
+  }
+};
+
+/** The invite link for a room: the parent's mint, or this tab's stored copy. */
+const inviteLinkFor = (
+  invite: MintedDuelRoom | null,
+  code: string,
+): string | null =>
+  invite && invite.code === code ? invite.link : readStoredInvite(code);
 
 // ---------- the browser wrapper ----------
 
@@ -508,9 +597,14 @@ const BootPage = () => (
  */
 const DuelRoom = ({
   code,
+  invite,
+  onInvite,
   onRequeue,
 }: {
   code: string | null;
+  /** The room this tab last minted: its link must outlive the route change. */
+  invite: MintedDuelRoom | null;
+  onInvite: (room: MintedDuelRoom) => void;
   onRequeue: () => void;
 }) => {
   const { tgUser, initData } = useTelegramIdentity();
@@ -519,6 +613,7 @@ const DuelRoom = ({
   const [end, setEnd] = useState<EndFrame | null>(null);
   const [challengeBusy, setChallengeBusy] = useState(false);
   const [queueNote, setQueueNote] = useState<string | null>(null);
+  const [shareNote, setShareNote] = useState<DuelShareNote | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [startedAtMs, setStartedAtMs] = useState(0);
   /** Bumped to reopen the queue after a challenge link failed, in place. */
@@ -535,12 +630,14 @@ const DuelRoom = ({
   const live = session?.kind === "live" && end === null;
   useClosingConfirmation(live);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // StrictMode runs setup, cleanup, setup again in development: the body
+    // must arm the flag, or the second setup would run with it already false.
+    aliveRef.current = true;
+    return () => {
       aliveRef.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   // One socket for this attempt. With no code the queue finds a partner; with
   // a code the socket claims the room and the friend's one join falls back.
@@ -696,7 +793,12 @@ const DuelRoom = ({
 
     try {
       const room = await createChallengeRoom({ userId: tgUser, initData });
-      await shareLink(room.link);
+      // Hand the room up before navigating: the parent outlives the hash
+      // change, so the waiting screen still has the link when the sheet or
+      // the clipboard cannot open.
+      onInvite(room);
+      const shared = await shareThroughSheet(room.link);
+      if (!shared) await copyLink(room.link);
       // A cancel while the sheet was up leaves the room hostless, not the
       // player dragged back into it.
       if (!aliveRef.current) return;
@@ -710,12 +812,46 @@ const DuelRoom = ({
       challengingRef.current = false;
       setChallengeBusy(false);
     }
-  }, [initData, tgUser]);
+  }, [initData, onInvite, tgUser]);
 
-  if (!tgUser) return <DuelView view={{ kind: "needs-telegram" }} />;
+  /** The waiting room's link, from this tab's mint or its reloaded copy. */
+  const waitingLink =
+    session?.kind === "waiting" ? inviteLinkFor(invite, session.code) : null;
+
+  /** Re-open the share sheet from the waiting room (a tap keeps activation). */
+  const shareAgain = async (): Promise<void> => {
+    if (!waitingLink) return;
+    haptic.tap();
+    setShareNote(
+      (await shareThroughSheet(waitingLink)) ? null : "share-failed",
+    );
+  };
+
+  /** Copy the waiting room's link from the waiting room. */
+  const copyAgain = async (): Promise<void> => {
+    if (!waitingLink) return;
+    haptic.tap();
+    setShareNote((await copyLink(waitingLink)) ? "copied" : "copy-failed");
+  };
+
+  if (!tgUser) {
+    return (
+      <DuelView
+        view={{ kind: "needs-telegram" }}
+        onCancel={cancel}
+        onSolo={solo}
+      />
+    );
+  }
   if (session === null) return <BootPage />;
   if (session.kind === "needs-telegram") {
-    return <DuelView view={{ kind: "needs-telegram" }} />;
+    return (
+      <DuelView
+        view={{ kind: "needs-telegram" }}
+        onCancel={cancel}
+        onSolo={solo}
+      />
+    );
   }
 
   const outcome: DuelOutcome | null = end
@@ -741,6 +877,8 @@ const DuelRoom = ({
       kind: "waiting",
       code: session.code,
       expiresAt: session.expiresAt,
+      link: waitingLink ?? undefined,
+      shareNote: shareNote ?? undefined,
     };
   } else if (session.kind === "no-host") {
     const room = session.code !== null;
@@ -788,6 +926,8 @@ const DuelRoom = ({
       onCancel={cancel}
       onSolo={solo}
       onChallenge={() => void challenge()}
+      onShare={() => void shareAgain()}
+      onCopy={() => void copyAgain()}
       onAgain={again}
     />
   );
@@ -802,12 +942,21 @@ const DuelRoom = ({
  */
 export default function Duel({ code }: { code: string | null }) {
   const [attempt, setAttempt] = useState(0);
+  const [invite, setInvite] = useState<MintedDuelRoom | null>(null);
   const requeue = useCallback((): void => setAttempt((count) => count + 1), []);
+  const onInvite = useCallback((room: MintedDuelRoom): void => {
+    // The room and its link must survive the hash change into the waiting
+    // screen; the parent stays mounted, the room component remounts.
+    storeInvite(room);
+    setInvite(room);
+  }, []);
 
   return (
     <DuelRoom
       key={`${code ?? "queue"}:${attempt}`}
       code={code}
+      invite={invite}
+      onInvite={onInvite}
       onRequeue={requeue}
     />
   );
