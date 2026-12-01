@@ -52,6 +52,7 @@ ${panelCss}
     <button data-view="students">Students</button>
     <button data-view="verified">Verified</button>
     <button data-view="league">League</button>
+    <button data-view="arcade">Arcade</button>
     <button data-view="library">Library</button>
     <button data-view="reports">Reports</button>
     <button data-view="chat">Chat</button>
@@ -231,6 +232,28 @@ ${panelCss}
     <div class="toolbar" style="margin-top:14px">
       <button class="btn-ghost" id="leaguerefresh">Refresh</button>
     </div>
+  </section>
+
+  <section class="view" id="view-arcade">
+    <div class="section-head" style="margin-bottom:12px">
+      <h2>Flagged solo runs</h2>
+      <span class="hint" id="arcade-hint">newest first</span>
+    </div>
+    <div class="toolbar">
+      <button class="btn-ghost" id="arcaderefresh">Refresh</button>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th><th>Roll</th><th>Game</th><th class="num">Score</th>
+            <th class="num">Cuts</th><th>Reasons</th><th>Cut timeline</th>
+          </tr>
+        </thead>
+        <tbody id="arcaderows"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="arcadeempty" style="display:none">No flagged runs.</div>
   </section>
 
   <section class="view" id="view-library">

@@ -13,6 +13,9 @@ import { turso } from "./db.js";
  *
  * Duels keep a win/loss record only: they never score on the board, and a
  * live duel is settled once.
+ *
+ * `getFlaggedArcadeRuns` is the operator's side of detection: the newest
+ * flagged runs, with the checks that flagged them and their cut timeline.
  */
 
 const num = (value: unknown): number => Number(value ?? 0);
@@ -330,6 +333,96 @@ export const getArcadeRank = async (input: {
   });
   const row = result.rows[0];
   return { rank: num(row?.ahead) + 1, players: num(row?.players) };
+};
+
+/** One cut in a flagged run's timeline, as the browser reported it. */
+export interface FlaggedCut {
+  atMs: number;
+  kind: string;
+  strainHeld: number;
+}
+
+/** One flagged solo run, shaped for the admin panel's Arcade view. */
+export interface FlaggedRun {
+  id: number;
+  userId: number;
+  rollNo: string;
+  game: string;
+  /** The IST day the run belongs to. */
+  dayKey: string;
+  score: number;
+  cuts: number;
+  /** The raw integer column (1): the query only returns flagged rows. */
+  flagged: number;
+  /** The advisory checks that flagged the run, one reason per check. */
+  reasons: string[];
+  /** The cuts the browser reported, in order, for the timeline. */
+  events: FlaggedCut[];
+  finishedAt: string | null;
+}
+
+/** The most flagged runs one panel load reads. */
+const FLAGGED_RUNS_LIMIT = 100;
+
+/**
+ * Parse the stored events payload into a cut timeline.
+ *
+ * `finishSoloRun` writes this JSON, so it is normally well-formed; a bad or
+ * missing blob degrades to an empty timeline rather than breaking the view.
+ */
+const flaggedCuts = (events: unknown): FlaggedCut[] => {
+  try {
+    const parsed: unknown = JSON.parse(String(events ?? "[]"));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((event) => {
+      const cut = (event ?? {}) as Record<string, unknown>;
+      return {
+        atMs: num(cut.atMs),
+        kind: text(cut.kind),
+        strainHeld: num(cut.strainHeld),
+      };
+    });
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * The newest flagged finished runs, for the admin's Arcade view.
+ *
+ * `flagged` is returned as the integer column (`1`), not the boolean the rest
+ * of the model's `ArcadeRunRow` uses: the operator is reading the database
+ * fact and the panel test pins it. The reasons split the stored
+ * comma-separated flag list; the events become the cut timeline.
+ */
+export const getFlaggedArcadeRuns = async (
+  limit: number,
+): Promise<FlaggedRun[]> => {
+  const result = await turso.execute({
+    sql: `SELECT id, user_id, roll_no, game, day_key, score, cuts, flagged,
+                 flag_reason, events, finished_at
+          FROM arcade_runs
+          WHERE status = 'done' AND flagged = 1
+          ORDER BY COALESCE(finished_at, started_at) DESC, id DESC
+          LIMIT ?`,
+    args: [Math.max(1, Math.min(FLAGGED_RUNS_LIMIT, limit))],
+  });
+  return result.rows.map((row) => ({
+    id: num(row.id),
+    userId: num(row.user_id),
+    rollNo: text(row.roll_no),
+    game: text(row.game),
+    dayKey: text(row.day_key),
+    score: num(row.score),
+    cuts: num(row.cuts),
+    flagged: num(row.flagged),
+    reasons: text(row.flag_reason)
+      .split(",")
+      .map((reason) => reason.trim())
+      .filter(Boolean),
+    events: flaggedCuts(row.events),
+    finishedAt: nullableText(row.finished_at),
+  }));
 };
 
 /** Open a duel. `code` is the challenge code for a link match, null for queue. */

@@ -87,12 +87,13 @@ export const panelJs = `(function () {
     return ago(utcStr);
   };
 
+  var readJson = function (r) {
+    if (r.status === 401) { showLogin(); throw new Error("unauthorized"); }
+    if (!r.ok) throw new Error("Server error " + r.status);
+    return r.json();
+  };
   var api = function (path) {
-    return fetch(BASE + "/api/" + path).then(function (r) {
-      if (r.status === 401) { showLogin(); throw new Error("unauthorized"); }
-      if (!r.ok) throw new Error("Server error " + r.status);
-      return r.json();
-    });
+    return fetch(BASE + "/api/" + path).then(readJson);
   };
 
   var showLogin = function () {
@@ -146,7 +147,7 @@ export const panelJs = `(function () {
   var quizState = null;
   var quizAttemptsById = {};
   var QUIZ_CACHE_MS = 60000;
-  var STALE_MS = { overview: 60000, students: 30000, verified: 20000, league: 30000, library: 30000, reports: 60000, chat: 15000, papers: 30000, live: 0, health: 300000 };
+  var STALE_MS = { overview: 60000, students: 30000, verified: 20000, league: 30000, arcade: 30000, library: 30000, reports: 60000, chat: 15000, papers: 30000, live: 0, health: 300000 };
   var isStale = function (name) {
     return !lastLoad[name] || Date.now() - lastLoad[name] > STALE_MS[name];
   };
@@ -168,6 +169,7 @@ export const panelJs = `(function () {
     if (name === "students" && isStale("students")) loadUsers();
     if (name === "verified" && isStale("verified")) loadVerified();
     if (name === "league" && isStale("league")) loadLeague();
+    if (name === "arcade" && isStale("arcade")) loadArcade();
     if (name === "library" && isStale("library")) loadLibrary();
     if (name === "live") loadFeed();
     if (name === "reports" && isStale("reports")) loadReports();
@@ -565,6 +567,74 @@ export const panelJs = `(function () {
     }).catch(function () {}).then(function () { inflight.league = false; });
   };
   $("leaguerefresh").addEventListener("click", function () { loadLeague(); });
+
+  /* ---------- arcade review ---------- */
+  // The detection checks arrive as ids; the operator reads them as words.
+  var ARCADE_REASON_LABELS = {
+    cut_rate: "cut rate",
+    perfect_holds: "perfect holds",
+    constant_input: "constant input",
+    impossible_streak: "impossible streak",
+    no_telemetry: "no telemetry",
+    event_window: "outside the round",
+    event_order: "out of order"
+  };
+  var ARCADE_GAME_LABELS = { gaalipatam: "Gaalipatam" };
+  // A flagged report can carry every cut of the round; the cell shows the
+  // first dozen and the count, so one run cannot stretch the table forever.
+  var arcadeTimeline = function (events) {
+    if (!events || !events.length) return '<span class="dim">no cuts</span>';
+    var shown = Math.min(events.length, 12), parts = [];
+    for (var i = 0; i < shown; i++) {
+      var cut = events[i];
+      parts.push('<span class="mono" title="' + esc(cut.kind) +
+        ", strain " + Number(cut.strainHeld || 0).toFixed(2) + '">' +
+        (Number(cut.atMs || 0) / 1000).toFixed(1) + "s</span>");
+    }
+    return parts.join(" · ") +
+      (events.length > shown
+        ? ' <span class="dim">+' + (events.length - shown) + " more</span>"
+        : "");
+  };
+  var loadArcade = function () {
+    if (inflight.arcade) return;
+    inflight.arcade = true;
+    lastLoad.arcade = Date.now();
+    // the detection route sits at {base}/arcade/flagged, not under {base}/api
+    fetch(BASE + "/arcade/flagged").then(readJson).then(function (d) {
+      var html = "";
+      for (var i = 0; i < d.rows.length; i++) {
+        var run = d.rows[i];
+        var reasons = "";
+        for (var j = 0; j < run.reasons.length; j++) {
+          var reason = run.reasons[j];
+          reasons += '<span class="badge">' +
+            esc(ARCADE_REASON_LABELS[reason] || reason.replace(/_/g, " ")) + "</span>";
+        }
+        var when = esc(run.dayKey || "") || "&ndash;";
+        if (run.finishedAt)
+          when += ' <span class="dim">' + esc(istTime(parseUtc(run.finishedAt))) + "</span>";
+        html += '<tr data-uid="' + esc(String(run.userId)) + '">' +
+          "<td>" + when + "</td>" +
+          '<td class="mono rolls">' + esc(run.rollNo) + "</td>" +
+          '<td class="dim">' + esc(ARCADE_GAME_LABELS[run.game] || run.game) + "</td>" +
+          '<td class="num mono">' + fmt(run.score) + "</td>" +
+          '<td class="num mono">' + fmt(run.cuts) + "</td>" +
+          "<td>" + (reasons || '<span class="dim">flagged</span>') + "</td>" +
+          "<td>" + arcadeTimeline(run.events) + "</td>" +
+          "</tr>";
+      }
+      $("arcaderows").innerHTML = html;
+      $("arcadeempty").style.display = d.rows.length ? "none" : "block";
+      $("arcade-hint").textContent = d.rows.length
+        ? fmt(d.rows.length) + (d.rows.length === 1 ? " flagged run" : " flagged runs")
+        : "nothing flagged";
+      var trs = $("arcaderows").querySelectorAll("tr");
+      for (var t = 0; t < trs.length; t++)
+        trs[t].addEventListener("click", function () { openDrawer(this.dataset.uid); });
+    }).catch(function () {}).then(function () { inflight.arcade = false; });
+  };
+  $("arcaderefresh").addEventListener("click", function () { loadArcade(); });
 
   var searchTimer = null;
   $("usersearch").addEventListener("input", function () {

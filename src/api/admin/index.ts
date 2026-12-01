@@ -12,6 +12,7 @@ import { registerPapersRoutes } from "./papers.js";
 import { registerLibraryRoutes } from "./library.js";
 import { registerVerifiedRoutes } from "./verified.js";
 import { registerLeagueRoutes } from "./league.js";
+import { registerArcadeRoutes } from "./arcade.js";
 import { registerModerationRoutes } from "./moderation.js";
 
 /**
@@ -26,6 +27,7 @@ import { registerModerationRoutes } from "./moderation.js";
  *  - users.ts     GET /api/users, GET /api/users/:id
  *  - feed.ts      GET /api/recent, GET /api/health
  *  - league.ts    GET /api/league — the week's boards, read-only
+ *  - arcade.ts    GET /arcade/flagged — Gaalipatam's flagged solo runs
  *  - moderation.ts chat regulation settings, words, users and actions
  */
 export const registerAdminRoutes = (app: Express): void => {
@@ -79,6 +81,7 @@ export const registerAdminRoutes = (app: Express): void => {
   registerLibraryRoutes(app, base, requireAdmin);
   registerVerifiedRoutes(app, base, requireAdmin);
   registerLeagueRoutes(app, base, requireAdmin);
+  registerArcadeRoutes(app, base, requireAdmin);
   registerModerationRoutes(app, base, requireAdmin);
 
   logger.info(`[admin] panel mounted at ${base}`);

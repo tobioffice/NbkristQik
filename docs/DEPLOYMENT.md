@@ -582,6 +582,29 @@ were stored.
   Run `nginx -t` and reload after adding it. If the monitor host moves, update
   the address here as well as its DNS.
 
+- The arcade duel runs over a WebSocket at `/api/arcade/live`, so the same
+  `checker.tobioffice.online` server needs an upgrade location beside the
+  `/internal/` block (also before `location /`). Without it nginx drops the
+  upgrade at the handshake, or a live duel dies on the default 60 s read
+  timeout. Add this and reload:
+
+  ```nginx
+  location /api/arcade/live {
+      proxy_pass http://127.0.0.1:3000;
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_read_timeout 3600s;
+      proxy_connect_timeout 5s;
+  }
+  ```
+
+  Run `nginx -t` and reload after adding it, like the `/internal/` block.
+
 - The unit runs as `qik-uptime` with `ProtectHome=true`, `ProtectSystem=strict`,
   an empty capability set, `NoNewPrivileges` and a state directory it owns.
   The monitor does not listen on any port.
