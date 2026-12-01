@@ -13,6 +13,15 @@ export const TUNING = Object.freeze({
   gustEveryMs: Object.freeze([7_000, 12_000]),
   gustLengthMs: 1_700,
   gustStrain: 1.35,
+  /**
+   * How fast a string sways, in milliseconds per unit of phase.
+   *
+   * The server judges a crossing and the browser paints the strings at this
+   * same rate, so the line the rules see is the line the player sees.
+   */
+  playerSwayMs: 620,
+  /** How many segments a string is sampled into, for judging and for drawing. */
+  stringSamples: 16,
   sawMinSpeed: 70,
   strainBase: 0.5,
   strainSpeedDivisor: 900,

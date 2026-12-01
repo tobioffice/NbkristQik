@@ -48,12 +48,6 @@ const TERRACE_INSET = 4;
 /** Where both kites go up, as a fraction of the height: above their own anchor. */
 const KITE_START_Y = 0.45;
 
-/** How fast a duel string sways, in milliseconds per unit of phase. */
-const SWAY_MS = 620;
-
-/** How many segments a judging string is sampled into, as the solo evening does. */
-const STRING_SAMPLES = 16;
-
 /** Keep a value between two bounds. */
 const clamp = (value: number, low: number, high: number): number =>
   Math.max(low, Math.min(high, value));
@@ -94,7 +88,13 @@ const readLine = (player: DuelPlayer, phase: number): LineRead => {
   return {
     speed: Math.hypot(sky.kite.vx, sky.kite.vy),
     tension,
-    points: sampleString(anchor, sky.kite, tension, phase, STRING_SAMPLES),
+    points: sampleString(
+      anchor,
+      sky.kite,
+      tension,
+      phase,
+      TUNING.stringSamples,
+    ),
   };
 };
 
@@ -231,7 +231,7 @@ export const stepDuel = (
   second.sky.nextGustAt = first.sky.nextGustAt;
   stepSky(second.sky, dtMs, elapsedMs);
 
-  const phase = elapsedMs / SWAY_MS;
+  const phase = elapsedMs / TUNING.playerSwayMs;
   const firstLine = readLine(first, phase);
   const secondLine = readLine(second, phase);
   const crossed = stringsCross(firstLine.points, secondLine.points) !== null;

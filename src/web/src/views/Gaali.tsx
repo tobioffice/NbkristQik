@@ -538,8 +538,11 @@ const HUNT_OFFSET = 70;
  */
 const HUNTER_SAW_SPEED = 200;
 
-/** How fast each string sways, in milliseconds per unit of phase. */
-const PLAYER_SWAY_MS = 620;
+/**
+ * How fast a rival's and the hunter's string sway, in milliseconds per unit of
+ * phase; the player's string uses the rate the duel judges at too, so it lives
+ * in TUNING.
+ */
 const RIVAL_SWAY_MS = 700;
 const HUNTER_SWAY_MS = 680;
 
@@ -559,7 +562,7 @@ export const stringPhases = (
   rivalSlots: readonly number[],
   hasHunter: boolean,
 ): { player: number; rivals: number[]; hunter: number | null } => ({
-  player: elapsedMs / PLAYER_SWAY_MS,
+  player: elapsedMs / TUNING.playerSwayMs,
   rivals: rivalSlots.map((slot) => elapsedMs / RIVAL_SWAY_MS + slot),
   hunter: hasHunter ? elapsedMs / HUNTER_SWAY_MS + HUNTER_SWAY_OFFSET : null,
 });
@@ -926,7 +929,7 @@ const stepWorld = (world: SoloWorld, dtMs: number): void => {
     world.sky.kite,
     playerTension,
     world.player.phase,
-    16,
+    TUNING.stringSamples,
   );
 
   for (const rival of [...world.rivals]) {
@@ -939,7 +942,13 @@ const stepWorld = (world: SoloWorld, dtMs: number): void => {
     const crossed =
       stringsCross(
         playerString,
-        sampleString(rival.anchor, rival.sky.kite, tension, rival.phase, 16),
+        sampleString(
+          rival.anchor,
+          rival.sky.kite,
+          tension,
+          rival.phase,
+          TUNING.stringSamples,
+        ),
       ) !== null;
     const engaged = crossed && elapsed >= rival.restUntilMs;
 
@@ -998,7 +1007,13 @@ const stepWorld = (world: SoloWorld, dtMs: number): void => {
     const crossed =
       stringsCross(
         playerString,
-        sampleString(hunter.anchor, hunter.sky.kite, tension, hunter.phase, 16),
+        sampleString(
+          hunter.anchor,
+          hunter.sky.kite,
+          tension,
+          hunter.phase,
+          TUNING.stringSamples,
+        ),
       ) !== null;
     const engaged = crossed && elapsed >= hunter.restUntilMs;
 

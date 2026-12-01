@@ -7,6 +7,7 @@ import {
   type SkyState,
 } from "../../../games/gaalipatam/physics.js";
 import type { RivalState } from "../../../games/gaalipatam/rules.js";
+import { TUNING } from "../../../games/gaalipatam/tuning.js";
 
 /**
  * The evening sky, painted on a 2D canvas.
@@ -298,7 +299,13 @@ const drawString = (
   height: number,
 ): void => {
   const tension = lineTension(anchor, sky.kite, sky.wind, height);
-  const points = sampleString(anchor, sky.kite, tension, phase, 16);
+  const points = sampleString(
+    anchor,
+    sky.kite,
+    tension,
+    phase,
+    TUNING.stringSamples,
+  );
   ctx.beginPath();
   ctx.moveTo(points[0].x, points[0].y);
   for (let index = 1; index < points.length; index += 1) {

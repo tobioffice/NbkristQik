@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { logger } from "../config/logger.js";
+import { appDirectLink } from "../constants/webapp.js";
 import { getArcadeBoard, getArcadeRank } from "../db/arcade.model.js";
 import type { RivalKind } from "../games/gaalipatam/rules.js";
 import { createChallengeRoom } from "../games/gaalipatam/rooms.js";
@@ -194,6 +195,10 @@ arcadeRouter.post(
  * The room lives in memory for ten minutes and its code is what the owner
  * shares; the owner's socket claims it with `host`, and a friend's `join`
  * opens the match. Minting is per-account, so a caller must prove identity.
+ *
+ * The shareable link is built here: the bot's username is server-side only, so
+ * the browser is handed the direct link (`https://t.me/<bot>?startapp=duel_<code>`)
+ * and never composes one itself.
  */
 arcadeRouter.post("/arcade/duel/rooms", async (req: Request, res: Response) => {
   res.set("Cache-Control", "private, no-store");
@@ -202,7 +207,11 @@ arcadeRouter.post("/arcade/duel/rooms", async (req: Request, res: Response) => {
     if (!caller) return;
 
     const room = createChallengeRoom(Number(caller.userId), Date.now());
-    res.json({ success: true, ...room });
+    res.json({
+      success: true,
+      ...room,
+      link: appDirectLink(`duel/${room.code}`),
+    });
   } catch (e) {
     logger.error("[arcade] duel room create failed:", e);
     internalError(res);
