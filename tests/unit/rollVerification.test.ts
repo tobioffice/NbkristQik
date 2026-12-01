@@ -87,7 +87,7 @@ beforeAll(async () => {
 });
 
 // The tests below are one sequence: send a code, then try it. The live code
-// is kept here rather than re-sent, because the resend guard is one a minute.
+// is kept here rather than re-sent, because there is a resend guard.
 let liveCode = "";
 
 describe("college-email verification", () => {
@@ -100,7 +100,7 @@ describe("college-email verification", () => {
     liveCode = sent.codes[0];
   });
 
-  it("rate-limits a second code within a minute", async () => {
+  it("rate-limits an immediate resend", async () => {
     await expect(startEmailVerification(OWNER, ROLL)).rejects.toMatchObject({
       status: 429,
     });

@@ -9,6 +9,7 @@ import {
   clientIpKey,
   identityRateLimitKey,
   sanitizeInput,
+  BOT_REQUESTS_PER_MINUTE,
 } from "../../src/middleware/security.js";
 
 describe("Security Middleware", () => {
@@ -67,13 +68,13 @@ describe("Security Middleware", () => {
       const handler = createBotSecurityHandler();
       const userId = 99999;
 
-      // Make 10 requests (should all be allowed)
-      for (let i = 0; i < 10; i++) {
+      // A minute's worth of taps is allowed.
+      for (let i = 0; i < BOT_REQUESTS_PER_MINUTE; i++) {
         const allowed = await handler(userId, "message");
         expect(allowed).toBe(true);
       }
 
-      // 11th request should be blocked
+      // The next request in the same minute is blocked.
       const blocked = await handler(userId, "message");
       expect(blocked).toBe(false);
     });

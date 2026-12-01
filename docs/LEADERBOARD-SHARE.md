@@ -331,7 +331,7 @@ private, no-store, per-user, and called once per app open.
 - Without one, keep today's article. Older clients keep working.
 - If Telegram cannot fetch the photo, retry once as the article and log.
 - `scope=section` with no resolvable section falls back to `all`.
-- Rate limits: share 30/15 min (existing); card upload 10/15 min.
+- Rate limits: share 120/15 min (existing); card upload 60/15 min.
 
 ### 6.3 `POST /api/rank/card`
 
@@ -346,7 +346,7 @@ private, no-store, per-user, and called once per app open.
   cookies, unguessable id, `image/jpeg`, `Cache-Control: private, max-age=1800`,
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src
   'none'`, `X-Robots-Tag: noindex`. Mounted before the API middlewares with its
-  own 1,200/min IP limiter, like report attachments. `?download=1` adds
+  own 6,000/min IP limiter, like report attachments. `?download=1` adds
   `Content-Disposition: attachment` and `Access-Control-Allow-Origin:
   https://web.telegram.org`, which `WebApp.downloadFile` asks for; the clean URL
   stays `inline` for Telegram's photo and story fetches.
@@ -359,7 +359,7 @@ private, no-store, per-user, and called once per app open.
   save it to your photos.", and an `Open the register` button.
 - This is the reliable Instagram path: Telegram is the gallery hand-off, not
   Instagram. The Mini App shows a native alert after Telegram accepts the send.
-- Rate limit 5/15 min per account; a blocked bot or a failed send answers with
+- Rate limit 30/15 min per account; a blocked bot or a failed send answers with
   a clear error, never a silent success.
 
 ### 6.5 Client plumbing

@@ -318,8 +318,9 @@ reader and one document, and lasts an hour.
 A client too old for `openLink` falls back to `POST
 /api/library/document/:id/send`: the bot uploads the stamped copy to the
 reader's own chat. The chat was the only route to a file before the viewer
-link, and it still works everywhere. A send is rate limited to six an hour per
-account (`lib:send:{userId}` in Redis), with `429` and `Retry-After` past that.
+link, and it still works everywhere. A send is rate limited to thirty an hour
+per account (`lib:send:{userId}` in Redis), with `429` and `Retry-After` past
+that.
 `WebApp.downloadFile` is not used: it is Bot API 8.0 only, and the viewer link
 works now.
 
@@ -464,13 +465,12 @@ All under `/api/library`, all behind the session cookie, all rate limited.
 
 Rate limits, from the existing `createRateLimit` helper and Redis:
 
-- 10 session exchanges per user per hour.
-- 120 list/document calls per 15 min.
-- 90 page calls per minute per user, 600 per 15 min per IP.
+- 60 session exchanges per user per hour.
+- Every other library call rides the global API limit: 3,000 per 15 min per
+  account, with a 60,000 per 15 min per-IP backstop.
 
-A page burst above 90/min is not blocked outright; it is counted, and 300
-pages inside 5 minutes raises a flag on the student and an entry in the admin
-panel.
+A page burst is not blocked outright; it is counted, and 300 pages inside 5
+minutes raises a flag on the student and an entry in the admin panel.
 
 ## 8. The viewer (front end)
 

@@ -149,7 +149,7 @@ app.get(
   // needs; the limiter keeps the sendFile path from being hammered.
   rateLimit({
     windowMs: 60_000,
-    limit: 120,
+    limit: 600,
     standardHeaders: true,
     legacyHeaders: false,
     message: {
@@ -195,7 +195,7 @@ app.get(
   // static and must not spend a student's API budget.
   rateLimit({
     windowMs: 60_000,
-    limit: 120,
+    limit: 600,
     standardHeaders: true,
     legacyHeaders: false,
     message: {
@@ -231,9 +231,10 @@ app.get(
 const reportAttachmentLimit = rateLimit({
   windowMs: 60_000,
   // A campus NAT can put a whole class behind one address; a thread with
-  // three screenshots costs three requests, so leave room for a busy hour
-  // while still capping a scripted scrape.
-  limit: 1_200,
+  // three screenshots costs three requests, and a busy class scrolling the
+  // same thread triples that again. Leave room for that while still capping
+  // a scripted scrape.
+  limit: 6_000,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -284,7 +285,7 @@ app.get(
  */
 const rankCardReadLimit = rateLimit({
   windowMs: 60_000,
-  limit: 1_200,
+  limit: 6_000,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -348,10 +349,11 @@ app.use("/api/thread", privateNoStore);
 registerInternalRoutes(app);
 
 // Profile/registration endpoints: identity-authenticated, writes rate-limited
-// harder than the global limit (bot-side flows are the intended entry).
+// harder than the global limit (bot-side flows are the intended entry). A
+// student fixing a typo or re-saving a roll a few times stays far below this.
 const profileWriteLimit = createRateLimit(
   15 * 60 * 1000,
-  20,
+  100,
   "Too many profile updates, please try again later.",
   identityRateLimitKey,
 );
@@ -376,10 +378,10 @@ app.use("/api", gameRunsRouter);
 app.use("/api", gamesPlayRouter);
 
 // Report endpoints: identity-authenticated; submits rate-limited per account
-// and further throttled per user in the service (60 s gate, fail-open).
+// and further throttled per user in the service (20 s gate, fail-open).
 const reportWriteLimit = createRateLimit(
   15 * 60 * 1000,
-  5,
+  30,
   "Too many reports, please try again later.",
   identityRateLimitKey,
 );
@@ -391,7 +393,7 @@ app.use("/api/report", reportWriteLimit);
 // never matches `/api/thread`.
 const threadLimit = createRateLimit(
   15 * 60 * 1000,
-  120,
+  600,
   "Too many thread requests, please try again later.",
   identityRateLimitKey,
 );
@@ -404,7 +406,7 @@ app.use("/api", reportRouter);
 // disk.
 const paperUploadLimit = createRateLimit(
   60 * 60 * 1000,
-  10,
+  30,
   "Too many paper uploads, please try again later.",
   identityRateLimitKey,
 );
@@ -421,7 +423,7 @@ app.use("/api", paperRouter);
 // ceiling keeps one phone from turning the share sheet into a broadcast tool.
 const rankShareLimit = createRateLimit(
   15 * 60 * 1000,
-  30,
+  120,
   "Too many share cards, please try again later.",
   identityRateLimitKey,
 );
@@ -431,7 +433,7 @@ app.use("/api/rank/share", rankShareLimit);
 // sends a message into the caller's chat. Both are per-account and small.
 const rankCardSendLimit = createRateLimit(
   15 * 60 * 1000,
-  5,
+  30,
   "Too many card sends, please try again later.",
   identityRateLimitKey,
 );
@@ -439,7 +441,7 @@ app.use("/api/rank/card/send", rankCardSendLimit);
 
 const rankCardUploadLimit = createRateLimit(
   15 * 60 * 1000,
-  10,
+  60,
   "Too many rank cards, please try again later.",
   identityRateLimitKey,
 );
@@ -452,7 +454,7 @@ app.use("/api", rankRouter);
 // everything after it rides on the global API limit.
 const librarySessionLimit = createRateLimit(
   60 * 60 * 1000,
-  20,
+  60,
   "Too many library sessions, please try again later.",
   librarySessionRateLimitKey,
 );
@@ -911,7 +913,7 @@ app.delete("/api/me/last-lookup", async (req: Request, res: Response) => {
 });
 
 // Liveness check. It is mounted after the global API limiter, so it spends
-// the caller's own 600/15min budget rather than being an unrated bypass.
+// the caller's own 3,000/15min budget rather than being an unrated bypass.
 app.get("/health", securityLogger, (_req: Request, res: Response) => {
   res.json({
     status: "ok",

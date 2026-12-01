@@ -69,7 +69,7 @@ bot.command("report", async (ctx) => {
   }
 
   if (await tooSoonToReport(from.id)) {
-    await ctx.reply("One report at a time. Try again in a minute.");
+    await ctx.reply("One report at a time. Try again in a moment.");
     return;
   }
 

@@ -59,12 +59,12 @@ export interface ReportSubmission {
 const screenshotNote = (count: number): string =>
   count === 1 ? "1 screenshot" : `${count} screenshots`;
 
-/** One report per user per minute (fail-open), beyond the HTTP rate limiter. */
+/** One report per user per 20 s (fail-open), beyond the HTTP rate limiter. */
 export const tooSoonToReport = async (userId: number): Promise<boolean> => {
   try {
     const redis = await getClient();
     const claimed = await redis.set(redisKeys.reportGate(userId), "1", {
-      EX: 60,
+      EX: 20,
       NX: true,
     });
     return !claimed;

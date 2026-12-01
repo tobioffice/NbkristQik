@@ -21,7 +21,7 @@ export const redisKeys = {
   syncSemType: "sync:semType",
   /** Broadcast audience set */
   broadcastUsers: "qik:users",
-  /** Per-user report submission throttle (SET NX, 60 s) */
+  /** Per-user report submission throttle (SET NX, 20 s) */
   reportGate: (userId: number | string) => `report:gate:${userId}`,
   /** Per-user report thread reply throttle (SET NX, 3 s) */
   reportThreadGate: (userId: number | string) => `report:thread:${userId}`,

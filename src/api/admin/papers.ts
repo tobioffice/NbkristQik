@@ -26,7 +26,7 @@ export const registerPapersRoutes = (
   // still keeps an authenticated session from hammering sendFile.
   const paperImageReadLimit = rateLimit({
     windowMs: 60_000,
-    limit: 600,
+    limit: 6_000,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "Too many image requests. Try again in a minute." },

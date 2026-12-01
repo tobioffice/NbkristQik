@@ -34,8 +34,10 @@ import { logger } from "../../config/logger.js";
 import { EmailNotConfiguredError, sendVerificationCode } from "./email.js";
 
 export const CODE_TTL_SECONDS = 10 * 60;
-export const RESEND_SECONDS = 60;
+export const RESEND_SECONDS = 30;
 export const MAX_ATTEMPTS = 5;
+/** Codes one account may ask for in an hour, resends included. */
+export const MAX_CODES_PER_HOUR = 10;
 
 /** A verification failure with the HTTP status the API should answer. */
 export class VerificationError extends Error {
@@ -109,7 +111,7 @@ export const getVerificationState = async (
 
 /**
  * Send a code to `<roll>@nbkrist.org`. The roll must be in the college master
- * table, and a code is sent at most once a minute per account.
+ * table, and a code is sent at most once every 30 seconds per account.
  */
 export const startEmailVerification = async (
   userId: string,
@@ -138,11 +140,11 @@ export const startEmailVerification = async (
 
   if ((await countRecentVerifications(userId, RESEND_SECONDS)) > 0) {
     throw new VerificationError(
-      "A code was just sent. Wait a minute before asking for another.",
+      "A code was just sent. Wait half a minute before asking for another.",
       429,
     );
   }
-  if ((await countRecentVerifications(userId, 60 * 60)) >= 5) {
+  if ((await countRecentVerifications(userId, 60 * 60)) >= MAX_CODES_PER_HOUR) {
     throw new VerificationError(
       "Too many codes in the last hour. Try again later.",
       429,

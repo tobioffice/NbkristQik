@@ -167,7 +167,7 @@ describe("report API", () => {
     expect(reporterConfirm?.text).toContain(res.body.issueId);
   });
 
-  it("throttles the second report within a minute (429)", async () => {
+  it("throttles a second report sent straight away (429)", async () => {
     const res = await request(app)
       .post("/api/report")
       .send({ userId: USER, message: "Another issue with the same account" });

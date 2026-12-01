@@ -10,8 +10,9 @@ CORS allows the origins in `CORS_ORIGINS` (comma-separated, default
 `https://checker.tobioffice.online`). The shipped app and status page are
 same-origin, so they need no CORS entry; add another origin only for a
 separate frontend. Public routes pass through a security middleware stack:
-suspicious-request logging, body sanitization, and an IP rate limit of 600
-requests / 15 minutes.
+suspicious-request logging, body sanitization, and rate limiting (3,000
+requests / 15 minutes per account, with a 60,000 / 15 minutes per-address
+backstop).
 
 ## Authentication and identity
 
@@ -65,29 +66,30 @@ deployment that forgets to set it does not inherit the shortcut.
 
 The API limiter is per Telegram account when the caller proved an identity,
 and per network address for anonymous callers. A shared campus NAT no longer
-puts every student on one 600-request budget; a generous per-IP backstop still
-caps anonymous abuse. Identity-scoped pacing (the report 60-second gate, the
-library read-burst check) lives in the service that knows the caller.
+puts every student on one request budget; a generous per-IP backstop still
+caps anonymous abuse. Identity-scoped pacing (the report gate, the library
+read-burst check) lives in the service that knows the caller. The numbers
+below are ceilings for a script: a signed-in student should never meet one.
 
 | Scope | Limit |
 |---|---|
-| Global API middleware | 600 / 15 min per account, plus a 10,000 / 15 min per-IP backstop |
-| `POST /api/register` | 20 / 15 min per account (on top of the global limit) |
-| `POST /api/report` | 5 / 15 min per account, plus a 60 s per-user gate in the service |
-| `POST /api/rank/share` | 30 / 15 min per account |
-| `POST /api/rank/card` | 10 / 15 min per account |
-| `POST /api/rank/card/send` | 5 / 15 min per account |
-| `GET /api/rank/card/:name` | 1,200 / min per network address (mounted before the API limiter) |
-| `/api/thread/*` | 120 / 15 min per account, plus a 3 s per-user gate on follow-ups |
-| `POST /api/papers` | 10 / hour per account |
-| `POST /api/library/session` | 20 / hour per account (other library calls use the global limit) |
+| Global API middleware | 3,000 / 15 min per account, plus a 60,000 / 15 min per-IP backstop |
+| `POST /api/register` | 100 / 15 min per account (on top of the global limit) |
+| `POST /api/report` | 30 / 15 min per account, plus a 20 s per-user gate in the service |
+| `POST /api/rank/share` | 120 / 15 min per account |
+| `POST /api/rank/card` | 60 / 15 min per account |
+| `POST /api/rank/card/send` | 30 / 15 min per account |
+| `GET /api/rank/card/:name` | 6,000 / min per network address (mounted before the API limiter) |
+| `/api/thread/*` | 600 / 15 min per account, plus a 3 s per-user gate on follow-ups |
+| `POST /api/papers` | 30 / hour per account |
+| `POST /api/library/session` | 60 / hour per account (other library calls use the global limit) |
 | `/internal/*` | 120 / 15 min (on top of the global limit) |
 | Admin `POST {base}/login` | 20 requests / 10 min burst, plus a 5-failure / 10 min lockout |
 
 `/health` has no dedicated limiter but is mounted after the global API
 middleware, so it shares the account/IP limit. `/api/status` and `/api/stats`
 also use the global limit. The static `/status` and `/stats` pages are mounted
-before the API middleware and carry their own 120 requests/minute limiter
+before the API middleware and carry their own 600 requests/minute limiter
 each; the `/library/` bundle is not rate-limited.
 
 The rate-limit response is `429 { "success": false, "error": "...", "retryAfter": <seconds> }`.
@@ -541,7 +543,7 @@ reused, and a bad token is a `401` with no fallback to `initData`.
 | `GET` | `/api/library/subjects` | The student's own subjects for the running semester, with units and live status; while the shelf is admin-only, the admin may use `?view=all` for the whole shelf, `?view=roll` for exactly the registered roll's view |
 | `GET` | `/api/library/document/:id` | One document's metadata: id, code, title, unit, pages, version; `404` if missing or not live, `403` if not the reader's |
 | `GET` | `/api/library/page/:id/:page` | One watermarked SVG page (`Cache-Control: private, max-age=300`, `Content-Disposition: inline`, no text layer). `400`/`404` for a bad page, `503` when no watermark secret is configured |
-| `POST` | `/api/library/document/:id/send` | Sends the stamped PDF to the reader's own Telegram chat as a document and returns `{ ok, fileName }`. Kept as the fallback for clients without `openLink`. Rate limited to 6 per reader per hour (`429` with `Retry-After`); `502` when Telegram refuses the upload (usually "user never pressed Start") |
+| `POST` | `/api/library/document/:id/send` | Sends the stamped PDF to the reader's own Telegram chat as a document and returns `{ ok, fileName }`. Kept as the fallback for clients without `openLink`. Rate limited to 30 per reader per hour (`429` with `Retry-After`); `502` when Telegram refuses the upload (usually "user never pressed Start") |
 | `POST` | `/api/library/document/:id/open` | Mints the short-lived link the platform's native PDF viewer opens: `{ ok, url, fileName }`. The URL is `/api/library/document/:id/pdf?link=…`; the token is opaque, bound to one reader and one document, and lasts an hour. Same session/registration/entitlement checks as a page; `503` when no link can be stored |
 | `GET` | `/api/library/document/:id/pdf` | A whole PDF stamped with the reader's token (`application/pdf`, inline, `private, max-age=3600`, Range-capable). Authenticated by the session cookie, or by `?link=` from `/open` when the platform viewer opens it in another browser. Same registration/entitlement checks as a page; `401` for an expired/unknown link, `503` if the watermark secret is missing or the generation queue is full |
 

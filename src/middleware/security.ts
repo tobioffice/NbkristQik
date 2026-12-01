@@ -16,8 +16,12 @@ import { attachIdentity, type Identity } from "../api/resolveUser.js";
 // proved an identity (attachIdentity runs first), and per network address for
 // anonymous callers. A campus NAT puts many students behind one address, so a
 // single per-IP budget let a few students scrolling the register lock out the
-// rest. A generous per-IP backstop (10,000 / 15 min) still caps anonymous
+// rest. A generous per-IP backstop (60,000 / 15 min) still caps anonymous
 // abuse without becoming the shared budget.
+//
+// NOTE ON VALUES: a signed-in student should never meet these numbers. The
+// limits exist to stop a script or a runaway client, not to pace a person
+// reading the register, opening profiles or playing the daily run.
 //
 // IPv6 keys always go through express-rate-limit's `ipKeyGenerator`, which
 // normalizes to a /56 subnet; a raw address would let one client rotate
@@ -100,8 +104,12 @@ export const librarySessionRateLimitKey = (
 };
 
 const API_WINDOW_MS = 15 * 60 * 1000;
-const API_USER_REQUESTS = 600; // ~40/min, comfortable for infinite scroll
-const API_IP_BACKSTOP_REQUESTS = 10_000;
+// ~200/min. Even a fast infinite scroll is a handful of requests a second in
+// short bursts; this is far above any human pace.
+export const API_USER_REQUESTS = 3_000;
+// Roughly 66 req/s per address. A whole campus behind one NAT stays well
+// under it; a script still runs into a ceiling.
+export const API_IP_BACKSTOP_REQUESTS = 60_000;
 
 /**
  * Run a limiter at most once per request. `/api` and the leaderboard chain
@@ -312,6 +320,11 @@ const pruneStaleEntries = (
   }
 };
 
+// Bot commands and callbacks: 60 a minute. Tapping through inline buttons,
+// opening a few commands and playing the daily run in one sitting is still
+// well under this. The cap is for a script, not for an eager student.
+export const BOT_REQUESTS_PER_MINUTE = 60;
+
 export const createBotSecurityHandler = () => {
   const userRequestCounts = new Map<
     number,
@@ -319,7 +332,7 @@ export const createBotSecurityHandler = () => {
   >();
 
   const WINDOW_MS = 60 * 1000; // 1 minute
-  const MAX_REQUESTS = 10; // 10 requests per minute
+  const MAX_REQUESTS = BOT_REQUESTS_PER_MINUTE;
 
   return async (
     userId: number,
