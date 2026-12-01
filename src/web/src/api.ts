@@ -1,3 +1,4 @@
+import type { RivalKind } from "../../games/gaalipatam/rules.js";
 import { fetchWithTimeout, readJson, UPLOAD_TIMEOUT_MS } from "./http";
 import { telegramWebApp } from "./telegram";
 
@@ -708,6 +709,102 @@ export const answerDailyRun = (
     { attemptId, index, option },
     signal,
   );
+
+// ---------- the arcade evening ----------
+
+/** One cut, as the browser reports it. A score never travels from the client. */
+export interface GaaliCutEvent {
+  /** How far into the round the cut landed, in milliseconds. */
+  atMs: number;
+  rivalId: string;
+  kind: RivalKind;
+  /** The strain the line held before the cutting step, 0 to 1. */
+  strainHeld: number;
+}
+
+/** The pointer summary that accompanies a finished solo evening. */
+export interface GaaliTelemetry {
+  /** How many pointer readings the run took. */
+  samples: number;
+  /** Mean time a crossing was held, in milliseconds. */
+  holdMeanMs: number;
+  /** Spread of those holds, in milliseconds. */
+  holdSdMs: number;
+}
+
+/** A finished evening's report: what the browser saw, never what it scored. */
+export interface GaaliFinishBody {
+  runId: number;
+  events: GaaliCutEvent[];
+  telemetry: GaaliTelemetry;
+}
+
+/** A finished evening's numbers, as the server recomputed them. */
+export interface GaaliResult {
+  score: number;
+  cuts: number;
+  longestStreak: number;
+  /** 0 when the run is unranked: a fourth run of the day. */
+  rank: number;
+  players: number;
+  runsLeft: number;
+  flagged: boolean;
+}
+
+/** Opening an evening: no saved roll sends the caller to the profile. */
+export type GaaliStartResponse =
+  | { success: true; state: "needs-roll" }
+  | { success: true; state: "playing"; runId: number; runsLeft: number };
+
+/** One player on the day's arcade board. */
+export interface GaaliBoardPlayer {
+  userId: number;
+  name: string;
+  score: number;
+  cuts: number;
+}
+
+/** The day's arcade board, plus the caller's own place on it. */
+export interface GaaliBoardResponse {
+  success: true;
+  /** The IST day the board is for, `YYYY-MM-DD`. */
+  dayKey: string;
+  rows: GaaliBoardPlayer[];
+  /** `players + 1` when the caller has no clean run on the board yet. */
+  me: { rank: number; players: number };
+}
+
+/** Open one of the day's solo evenings. */
+export const startGaali = (
+  identity: ApiIdentity,
+  signal?: AbortSignal,
+): Promise<GaaliStartResponse> =>
+  postGame<GaaliStartResponse>("/api/arcade/solo/start", identity, {}, signal);
+
+/** Close the run; the server recomputes the score from the report. */
+export const finishGaali = (
+  identity: ApiIdentity,
+  body: GaaliFinishBody,
+  signal?: AbortSignal,
+): Promise<{ success: true; result: GaaliResult }> =>
+  postGame<{ success: true; result: GaaliResult }>(
+    "/api/arcade/solo/finish",
+    identity,
+    { runId: body.runId, events: body.events, telemetry: body.telemetry },
+    signal,
+  );
+
+/** The day's board and the caller's place on it. */
+export const fetchGaaliBoard = async (
+  identity: ApiIdentity,
+  signal?: AbortSignal,
+): Promise<GaaliBoardResponse> => {
+  const res = await fetchWithTimeout(
+    withQuery("/api/arcade/board", devIdentityParams(identity)),
+    { headers: authHeaders(identity.initData), signal },
+  );
+  return readJson<GaaliBoardResponse>(res);
+};
 
 // ---------- college-email verification ----------
 
