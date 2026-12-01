@@ -97,7 +97,9 @@ export function fitKite(kite: KiteState, width: number, height: number): void {
  * The kite is a damped spring, so it lags and overshoots the pointer instead
  * of tracking it exactly. A gust starts when its turn comes and lasts
  * `gustLengthMs`; the gap to the next one is picked from `gustEveryMs` by
- * `random`, so a seeded generator gives the duel both kites the same weather.
+ * `random`. The weather is per-sky, not one shared generator: a caller that
+ * needs both kites in one wind (the duel) schedules the gust windows once from
+ * its seed and hands the same window to every sky before it steps.
  */
 export function stepSky(
   sky: SkyState,

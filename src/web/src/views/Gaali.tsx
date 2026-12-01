@@ -250,7 +250,10 @@ export const GaaliView = ({
 
   if (view.kind === "done") {
     const { result } = view;
-    const ranked = result.rank >= 1 && result.rank <= result.players;
+    // A flagged run is off the board, so any rank the read returned belongs to
+    // another run and must not be printed as this one's place.
+    const ranked =
+      !result.flagged && result.rank >= 1 && result.rank <= result.players;
     return (
       <div className="page">
         <Head
@@ -282,7 +285,7 @@ export const GaaliView = ({
                 board.
               </p>
             ) : null}
-            {!ranked ? (
+            {!ranked && !result.flagged ? (
               <p className="hint-line">
                 The day&rsquo;s best three evenings count. This one is scored
                 for the record only.
@@ -492,6 +495,8 @@ interface SoloWorld {
   rivals: SoloRival[];
   hunter: SoloRival | null;
   hunterUp: boolean;
+  /** The third rival has gone up; the sky starts with two. */
+  thirdUp: boolean;
   /** How many kites have gone up, for ids and for the rival labels. */
   spawned: number;
   startedAtMs: number;
@@ -511,15 +516,33 @@ interface SoloWorld {
 const RIVAL_SLOTS = [0.2, 0.34, 0.66, 0.8] as const;
 
 /**
+ * The sustained cut rate the server treats as superhuman, in milliseconds per
+ * cut: the session flags a round faster than one cut per this interval.
+ */
+const HONEST_CUT_INTERVAL_MS = 1_600;
+
+/**
  * How long a cut rival's replacement waits before it goes up.
  *
- * Two rivals are up at once, so the round's honest cut rate is two cuts per
- * `saw + return` cycle. The server flags a report as `cut_rate` faster than
- * one cut per 1 600 ms over the whole round; with a cut taking about a second,
- * a return of 2 400 ms keeps even a perfect evening under that bound, so a
- * good run is never excluded from the board by the anti-cheat pacing.
+ * The sky holds up to `rivalsMax` lines, and the third goes up on the first
+ * snap, so a perfect evening can have three lines cycling. Each line pays a
+ * cut plus this wait per cycle, so the wait must keep even that pace under the
+ * server's honest cut rate: each line's cycle (this wait plus at least the
+ * 550 ms shortest cut) averages one cut per 1 800 ms over three lines, and even
+ * the initial burst lands at most 35 cuts in the minute, under the 37 the
+ * server allows before it flags `cut_rate`. An honest evening is never excluded
+ * from the board by the anti-cheat pacing.
  */
-const RIVAL_RETURN_MS = 2_400;
+export const RIVAL_RETURN_MS =
+  HONEST_CUT_INTERVAL_MS * TUNING.rivalsMax;
+
+/**
+ * Whether another line may go up: the sky starts at `rivalsStart` and holds
+ * `rivalsMax`, so the third kite is the only extra one.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export const canSpawnReplacement = (up: number): boolean =>
+  up < TUNING.rivalsMax;
 
 /** The most one frame may step the simulation; a backgrounded tab costs no play. */
 const MAX_STEP_MS = 50;
@@ -746,6 +769,7 @@ const createWorld = (width: number, height: number): SoloWorld => {
     rivals: [],
     hunter: null,
     hunterUp: false,
+    thirdUp: false,
     spawned: 0,
     startedAtMs: performance.now(),
     lastElapsedMs: 0,
@@ -898,11 +922,12 @@ const stepWorld = (world: SoloWorld, dtMs: number): void => {
   // The hunter goes up at twenty-five seconds.
   if (!world.hunterUp && elapsed >= TUNING.hunterAtMs) spawnHunter(world);
 
-  // A replacement kite goes up a moment after its line snaps.
+  // A replacement kite goes up a moment after its line snaps, until the sky
+  // holds `rivalsMax` lines.
   if (
     world.returns.length > 0 &&
     elapsed >= world.returns[0] &&
-    world.rivals.length + world.returns.length <= TUNING.rivalsStart
+    canSpawnReplacement(world.rivals.length)
   ) {
     world.returns.shift();
     spawnRival(world, nextKind(world));
@@ -967,6 +992,12 @@ const stepWorld = (world: SoloWorld, dtMs: number): void => {
         recordCut(world, rival, held, elapsed);
         world.rivals = world.rivals.filter((other) => other !== rival);
         world.returns.push(elapsed + RIVAL_RETURN_MS);
+        // A snap draws the third line up. It goes up once, on the first cut,
+        // so the evening builds from two rivals to at most `rivalsMax`.
+        if (!world.thirdUp && canSpawnReplacement(world.rivals.length)) {
+          world.thirdUp = true;
+          spawnRival(world, nextKind(world));
+        }
         haptic.tap();
         syncScene(world);
         continue;

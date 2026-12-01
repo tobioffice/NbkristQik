@@ -6,6 +6,7 @@ import {
   stepDuel,
 } from "../../src/games/gaalipatam/duel.js";
 import { TUNING } from "../../src/games/gaalipatam/tuning.js";
+import { gustAt, gustSchedule } from "../../src/games/gaalipatam/weather.js";
 
 const makeDuel = () =>
   createDuel({ p1: 7, p2: 9, width: 388, height: 700, seed: 42, nowMs: 0 });
@@ -66,10 +67,13 @@ describe("stepDuel", () => {
     const replay = makeDuel();
     setDuelTarget(duel, 7, { x: 40, y: 200 });
     setDuelTarget(duel, 9, { x: 348, y: 200 });
+    let sawGust = false;
     for (let i = 0; i < 600 && duel.status === "live"; i += 1) {
-      stepDuel(duel, 16, i * 16);
-      stepDuel(replay, 16, i * 16);
+      const nowMs = i * 16;
+      stepDuel(duel, 16, nowMs);
+      stepDuel(replay, 16, nowMs);
       const [first, second] = duel.players;
+      if (first.sky.gustUntil > nowMs) sawGust = true;
       expect(second.sky.wind).toBe(first.sky.wind);
       expect(second.sky.gustDir).toBe(first.sky.gustDir);
       expect(second.sky.gustUntil).toBe(first.sky.gustUntil);
@@ -79,7 +83,7 @@ describe("stepDuel", () => {
       expect(replay.players[0].sky.nextGustAt).toBe(first.sky.nextGustAt);
     }
     // A gust landed during those 9.6 s, so the equalities above covered one.
-    expect(duel.players[0].sky.gustUntil).toBeGreaterThan(0);
+    expect(sawGust).toBe(true);
   });
 
   it("ends as a draw when the duel clock runs out", () => {
@@ -105,5 +109,63 @@ describe("stepDuel", () => {
     expect(duel.status).toBe("done");
     expect(duel.winnerId).toBe(7);
     expect(duel.cutAt).toBe(cutAt);
+  });
+});
+
+describe("the duel's gust schedule", () => {
+  it("is a pure window list the seed fixes", () => {
+    const schedule = gustSchedule(42);
+    expect(schedule[0]).toMatchObject({ fromMs: TUNING.gustEveryMs[0] });
+    expect(schedule[0].untilMs).toBe(
+      TUNING.gustEveryMs[0] + TUNING.gustLengthMs,
+    );
+    // Windows never overlap and each is a full gust.
+    for (let index = 1; index < schedule.length; index += 1) {
+      expect(schedule[index].fromMs).toBeGreaterThan(
+        schedule[index - 1].untilMs,
+      );
+      expect(schedule[index].untilMs - schedule[index].fromMs).toBe(
+        TUNING.gustLengthMs,
+      );
+    }
+    expect(gustSchedule(42)).toEqual(schedule);
+    expect(gustSchedule(43)).not.toEqual(schedule);
+  });
+
+  it("matches the server's first gust window", () => {
+    const duel = makeDuel();
+    const schedule = gustSchedule(duel.seed);
+
+    // The tick before the window is calm; the window is the schedule's first.
+    stepDuel(duel, 16, TUNING.gustEveryMs[0] - 16);
+    expect(duel.players[0].sky.gustUntil).toBe(0);
+
+    let nowMs = TUNING.gustEveryMs[0] - 16;
+    while (duel.players[0].sky.gustUntil === 0) {
+      nowMs += 16;
+      stepDuel(duel, 16, nowMs);
+    }
+
+    for (const player of duel.players) {
+      expect(player.sky.gustUntil).toBe(schedule[0].untilMs);
+      expect(player.sky.gustDir).toBe(schedule[0].dir);
+      expect(player.sky.nextGustAt).toBe(schedule[1].fromMs);
+    }
+    expect(gustAt(schedule, nowMs).gusting).toBe(true);
+  });
+
+  it("ends each window at its exact edge", () => {
+    const schedule = gustSchedule(42);
+    expect(gustAt(schedule, schedule[0].fromMs).gusting).toBe(true);
+    expect(gustAt(schedule, schedule[0].untilMs - 1).gusting).toBe(true);
+    expect(gustAt(schedule, schedule[0].untilMs).gusting).toBe(false);
+    expect(gustAt(schedule, schedule[0].untilMs).nextMs).toBe(
+      schedule[1].fromMs,
+    );
+    expect(gustAt(schedule, 0)).toMatchObject({
+      gusting: false,
+      nextMs: schedule[0].fromMs,
+      dir: schedule[0].dir,
+    });
   });
 });

@@ -15,6 +15,8 @@ import {
   type DuelState,
 } from "../games/gaalipatam/duel.js";
 import {
+  CLOSE_IDLE_TIMEOUT,
+  CLOSE_TOO_MANY_CONNECTIONS,
   CLOSE_UNAUTHENTICATED,
   CLOSE_UNSUPPORTED,
   DUEL_WORLD,
@@ -48,6 +50,11 @@ import { TUNING } from "../games/gaalipatam/tuning.js";
  * user id, and a per-account claim (`engaged`) keeps a second socket from
  * opening a second duel, taking a queue place while the account hosts a room,
  * or hosting a room while it waits in the queue.
+ *
+ * The socket is also bounded: an account may hold only a handful of
+ * connections, an authenticated socket that never queues, hosts or matches is
+ * closed, and every socket is pinged so a half-open connection is detected and
+ * reaches the disconnect grace instead of holding a duel open forever.
  */
 
 /** The same-origin path the socket is mounted on. */
@@ -64,6 +71,41 @@ const SNAPSHOT_EVERY_TICKS = 2;
 
 /** The reason sent with the unauthenticated close. */
 const UNAUTHENTICATED_REASON = "Authentication required";
+
+/** How often a socket is pinged, in milliseconds. */
+const HEARTBEAT_MS = 3_000;
+
+/** How many unanswered pings a socket gets before it is terminated. */
+const MISSED_PONGS = 2;
+
+/** How long an authenticated socket may stay idle before it is closed. */
+const IDLE_TIMEOUT_MS = 120_000;
+
+/** The most concurrent sockets one account may hold. */
+const MAX_CONNECTIONS_PER_ACCOUNT = 4;
+
+/** The reason sent with the connection-cap close. */
+const TOO_MANY_REASON = "Too many live connections";
+
+/** The reason sent with the idle close. */
+const IDLE_REASON = "Idle timeout";
+
+/**
+ * Timing bounds a test (or an operator) may shorten without changing the
+ * behaviour under test. Production uses the constants above.
+ */
+export interface ArcadeLiveOptions {
+  /** Milliseconds between heartbeats. */
+  heartbeatMs?: number;
+  /** Milliseconds an authenticated socket may stay idle. */
+  idleTimeoutMs?: number;
+}
+
+/** The resolved timing bounds one attached server uses. */
+interface LiveTiming {
+  heartbeatMs: number;
+  idleTimeoutMs: number;
+}
 
 /** The name shown for a player who has not saved a display name or a roll. */
 const FALLBACK_NAME = "Opponent";
@@ -117,6 +159,9 @@ const hosted = new Map<number, HostEntry>();
 
 /** The live matches, so a shutdown can stop their clocks. */
 const liveMatches = new Set<DuelMatch>();
+
+/** The open sockets per account, for the concurrent-connection cap. */
+const connections = new Map<number, Set<LiveConnection>>();
 
 /**
  * The accounts that are in a duel, or on their way into one.
@@ -242,7 +287,7 @@ const settleMatch = async (
   liveMatches.delete(match);
   for (const conn of match.conns) {
     if (conn.match === match) conn.match = null;
-    if (conn.mode === "duel") conn.mode = "idle";
+    if (conn.mode === "duel") conn.setMode("idle");
     const userId = conn.userId;
     if (userId !== null && engaged.get(userId) === match) {
       engaged.delete(userId);
@@ -268,6 +313,11 @@ const settleMatch = async (
 
   for (const conn of match.conns) {
     conn.send({ t: "end", winner: winnerId, durationMs: duration });
+  }
+  // The verdict is the socket's last word: closing here releases the account's
+  // connection instead of leaving a finished duel's sockets open.
+  for (const conn of match.conns) {
+    if (conn.open) conn.socket.close(1_000, "Duel ended");
   }
 };
 
@@ -359,7 +409,7 @@ const startMatch = async (
     ] as const) {
       if (engaged.get(userId) === "matching") engaged.delete(userId);
       if (!conn.open) continue;
-      conn.mode = "idle";
+      conn.setMode("idle");
       conn.send({ t: "ready" });
     }
   };
@@ -369,8 +419,8 @@ const startMatch = async (
     return;
   }
 
-  first.mode = "matching";
-  second.mode = "matching";
+  first.setMode("matching");
+  second.setMode("matching");
   engaged.set(firstId, "matching");
   engaged.set(secondId, "matching");
 
@@ -433,8 +483,8 @@ const startMatch = async (
   };
   first.match = match;
   second.match = match;
-  first.mode = "duel";
-  second.mode = "duel";
+  first.setMode("duel");
+  second.setMode("duel");
   liveMatches.add(match);
   engaged.set(firstId, match);
   engaged.set(secondId, match);
@@ -479,7 +529,7 @@ const queueTimedOut = (entry: QueueEntry): void => {
   if (userId === null || queue.get(userId) !== entry) return;
 
   queue.delete(userId);
-  if (entry.conn.mode === "queued") entry.conn.mode = "idle";
+  if (entry.conn.mode === "queued") entry.conn.setMode("idle");
   entry.conn.send({ t: "no-host", code: null });
 };
 
@@ -511,7 +561,7 @@ const handleQueue = (conn: LiveConnection): void => {
       // A newer socket for the same account takes over the wait.
       clearTimeout(waiting.timer);
       queue.delete(userId);
-      waiting.conn.mode = "idle";
+      waiting.conn.setMode("idle");
     } else {
       conn.send({ t: "queued" });
       return;
@@ -531,7 +581,7 @@ const handleQueue = (conn: LiveConnection): void => {
     timer: unref(setTimeout(() => queueTimedOut(entry), TUNING.queueWaitMs)),
   };
   queue.set(userId, entry);
-  conn.mode = "queued";
+  conn.setMode("queued");
   conn.send({ t: "queued" });
 };
 
@@ -546,7 +596,7 @@ const handleCancel = (conn: LiveConnection): void => {
     if (entry && entry.conn === conn) deleteChallengeRoom(entry.code);
     releaseHosting(conn);
   }
-  conn.mode = "idle";
+  conn.setMode("idle");
   conn.send({ t: "ready" });
 };
 
@@ -572,7 +622,7 @@ const handleHost = (conn: LiveConnection, code: string): void => {
     // The room expired under its owner: drop the stale wait instead of
     // leaving a timer for a room that no longer exists.
     releaseHosting(conn);
-    conn.mode = "idle";
+    conn.setMode("idle");
     conn.send({ t: "no-host", code });
     return;
   }
@@ -593,7 +643,7 @@ const handleHost = (conn: LiveConnection, code: string): void => {
 
   const room = connectChallengeOwner(code, userId, Date.now());
   if (!room) {
-    conn.mode = "idle";
+    conn.setMode("idle");
     conn.send({ t: "no-host", code });
     return;
   }
@@ -609,7 +659,7 @@ const handleHost = (conn: LiveConnection, code: string): void => {
     ),
   };
   hosted.set(conn.userId, entry);
-  conn.mode = "hosting";
+  conn.setMode("hosting");
   conn.send({ t: "waiting", code: room.code, expiresAt: room.expiresAt });
 };
 
@@ -620,7 +670,7 @@ const hostExpired = (entry: HostEntry): void => {
 
   hosted.delete(userId);
   deleteChallengeRoom(entry.code);
-  if (entry.conn.mode === "hosting") entry.conn.mode = "idle";
+  if (entry.conn.mode === "hosting") entry.conn.setMode("idle");
   entry.conn.send({ t: "no-host", code: entry.code });
 };
 
@@ -648,7 +698,7 @@ const handleJoin = (conn: LiveConnection, code: string): void => {
     owner.code !== code ||
     !owner.conn.open
   ) {
-    conn.mode = "idle";
+    conn.setMode("idle");
     conn.send({ t: "no-host", code });
     return;
   }
@@ -686,14 +736,22 @@ class LiveConnection {
   mode: ConnectionMode = "new";
   match: DuelMatch | null = null;
 
+  private readonly timing: LiveTiming;
   private authTimer: Timer | null;
+  private heartbeatTimer: Timer | null;
+  private idleTimer: Timer | null = null;
+  private missedPongs = 0;
 
-  constructor(socket: WebSocket) {
+  constructor(socket: WebSocket, timing: LiveTiming) {
     this.socket = socket;
+    this.timing = timing;
     this.authTimer = unref(
       setTimeout(() => {
         this.socket.close(CLOSE_UNAUTHENTICATED, UNAUTHENTICATED_REASON);
       }, AUTH_TIMEOUT_MS),
+    );
+    this.heartbeatTimer = unref(
+      setInterval(() => this.beat(), timing.heartbeatMs),
     );
 
     socket.on("message", (data, isBinary) => {
@@ -702,6 +760,9 @@ class LiveConnection {
         return;
       }
       this.onMessage(data.toString());
+    });
+    socket.on("pong", () => {
+      this.missedPongs = 0;
     });
     socket.on("close", () => this.onClose());
     socket.on("error", (error) => {
@@ -716,6 +777,52 @@ class LiveConnection {
 
   send(frame: ServerFrame): void {
     if (this.open) this.socket.send(JSON.stringify(frame));
+  }
+
+  /**
+   * Move the connection to another mode and keep the idle timer in step.
+   *
+   * Only an idle authenticated socket is on the clock: a queue place, a hosted
+   * room or a match is activity, so the timer is cleared for them and armed
+   * again when the connection comes back to idle.
+   */
+  setMode(mode: ConnectionMode): void {
+    this.mode = mode;
+    if (mode === "idle") this.armIdle();
+    else this.clearIdle();
+  }
+
+  /**
+   * One heartbeat: a socket that missed two pings is half-open, so terminate it
+   * and let the close path reach the duel's disconnect grace.
+   */
+  private beat(): void {
+    if (!this.open) return;
+    if (this.missedPongs >= MISSED_PONGS) {
+      logger.debug("[arcade] terminating a half-open live socket");
+      this.socket.terminate();
+      return;
+    }
+    this.missedPongs += 1;
+    this.socket.ping();
+  }
+
+  private armIdle(): void {
+    this.clearIdle();
+    if (this.userId === null || this.mode !== "idle") return;
+    this.idleTimer = unref(
+      setTimeout(() => {
+        this.idleTimer = null;
+        this.socket.close(CLOSE_IDLE_TIMEOUT, IDLE_REASON);
+      }, this.timing.idleTimeoutMs),
+    );
+  }
+
+  private clearIdle(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
   }
 
   private onMessage(text: string): void {
@@ -791,12 +898,23 @@ class LiveConnection {
   }
 
   private authenticate(userId: number): void {
-    this.userId = userId;
     if (this.authTimer) {
       clearTimeout(this.authTimer);
       this.authTimer = null;
     }
-    this.mode = "idle";
+
+    // One account gets a handful of sockets, not an unbounded supply: a fifth
+    // tab is closed with a code the client can explain, and never counts.
+    const held = connections.get(userId);
+    if (held && held.size >= MAX_CONNECTIONS_PER_ACCOUNT) {
+      this.socket.close(CLOSE_TOO_MANY_CONNECTIONS, TOO_MANY_REASON);
+      return;
+    }
+    this.userId = userId;
+    if (held) held.add(this);
+    else connections.set(userId, new Set([this]));
+
+    this.setMode("idle");
     this.send({ t: "ready" });
   }
 
@@ -810,8 +928,18 @@ class LiveConnection {
       clearTimeout(this.authTimer);
       this.authTimer = null;
     }
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    this.clearIdle();
 
     if (this.userId !== null) {
+      const held = connections.get(this.userId);
+      if (held) {
+        held.delete(this);
+        if (held.size === 0) connections.delete(this.userId);
+      }
       clearQueueEntry(this.userId, this);
       releaseHosting(this);
     }
@@ -821,8 +949,8 @@ class LiveConnection {
 }
 
 /** Start every per-connection adapter over a fresh socket. */
-const acceptSocket = (socket: WebSocket): void => {
-  new LiveConnection(socket);
+const acceptSocket = (socket: WebSocket, timing: LiveTiming): void => {
+  new LiveConnection(socket, timing);
 };
 
 /** Stop every clock and drop the in-memory state; sockets are terminated by the caller. */
@@ -840,6 +968,7 @@ const clearLiveState = (): void => {
   }
   liveMatches.clear();
   engaged.clear();
+  connections.clear();
 };
 
 /** Answer a rejected handshake with a plain HTTP response and close the socket. */
@@ -875,7 +1004,14 @@ const upgradePathname = (target: string | undefined): string | null => {
  * outside the configured allowlist is refused, and an absent `Origin` is left
  * to the identity check (a non-browser client cannot forge one anyway).
  */
-export const attachArcadeLive = (server: Server): void => {
+export const attachArcadeLive = (
+  server: Server,
+  options: ArcadeLiveOptions = {},
+): void => {
+  const timing: LiveTiming = {
+    heartbeatMs: options.heartbeatMs ?? HEARTBEAT_MS,
+    idleTimeoutMs: options.idleTimeoutMs ?? IDLE_TIMEOUT_MS,
+  };
   const sockets = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_FRAME_BYTES,
@@ -904,7 +1040,7 @@ export const attachArcadeLive = (server: Server): void => {
 
     try {
       sockets.handleUpgrade(request, socket, head, (webSocket) => {
-        acceptSocket(webSocket);
+        acceptSocket(webSocket, timing);
       });
     } catch (e) {
       // Nothing an unauthenticated client sends may throw out of this listener:

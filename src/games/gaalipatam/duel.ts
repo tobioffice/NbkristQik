@@ -2,6 +2,7 @@ import { sampleString, stringsCross, type Point } from "./geometry.js";
 import { lineTension, stepSky, type SkyState } from "./physics.js";
 import { advanceCrossing, type RivalState } from "./rules.js";
 import { TUNING } from "./tuning.js";
+import { gustAt, gustSchedule, type GustWindow } from "./weather.js";
 
 /**
  * One duel's server side: two kites in one sky, and the verdict.
@@ -9,11 +10,13 @@ import { TUNING } from "./tuning.js";
  * The duel is resolved here, not reported by a client. A player may only aim
  * a kite (`setDuelTarget`); the flight, the string sway and the strain race
  * all come out of the same engine the solo evening uses, so a cut cannot be
- * faked. Both kites fly in one weather: the first player's sky schedules a
- * gust from the duel's seed and the second is handed that same gust window
- * before it steps, so neither kite can see a wind the other does not. The
- * first line to snap wins; the clock running out with both lines whole is a
- * draw.
+ * faked. Both kites fly in one weather: the seed fixes the whole gust schedule
+ * (`weather.ts`), and every tick hands both skies the window the schedule has
+ * open, so neither kite can see a wind the other does not and a browser can
+ * draw the same telegraph the server simulates. The schedule is a pure
+ * function of elapsed time, but the flight is integrated per tick, so a replay
+ * reproduces the duel only when it is stepped on the same clock. The first line
+ * to snap wins; the clock running out with both lines whole is a draw.
  */
 
 /** One end of the terrace: a player's anchor, their kite, and their saw on the other line. */
@@ -33,6 +36,8 @@ export interface DuelState {
   startedAt: number;
   endsAt: number;
   players: [DuelPlayer, DuelPlayer];
+  /** The duel's gust windows, scheduled from its seed. */
+  gusts: readonly GustWindow[];
   status: "live" | "done";
   winnerId: number | null;
   cutAt: number | null;
@@ -51,23 +56,6 @@ const KITE_START_Y = 0.45;
 /** Keep a value between two bounds. */
 const clamp = (value: number, low: number, high: number): number =>
   Math.max(low, Math.min(high, value));
-
-/**
- * The draws a gust start consumes, direction then interval, in [0, 1).
- *
- * `stepSky` asks for both only when a gust begins. Seeding a short generator
- * from the duel's seed and the gust's slot in the schedule, rather than
- * keeping a generator alive between ticks, keeps a duel a pure function of its
- * state: the same seed replays the same weather, and no random source lives
- * outside the state or is shared between the two skies.
- */
-const gustRandom = (seed: number, scheduledAt: number): (() => number) => {
-  let state = (seed + Math.round(scheduledAt)) >>> 0;
-  return () => {
-    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
-    return state / 0x1_0000_0000;
-  };
-};
 
 /** One tick's read of a player's line: how fast the kite saws, how taut, and its curve. */
 interface LineRead {
@@ -152,6 +140,7 @@ export const createDuel = (input: {
     width,
     height,
     seed,
+    gusts: gustSchedule(seed),
     startedAt: nowMs,
     endsAt: nowMs + TUNING.duelMs,
     players: [
@@ -217,25 +206,23 @@ export const stepDuel = (
   const elapsedMs = nowMs - state.startedAt;
   const [first, second] = state.players;
 
-  // One weather on the whole sky: the first kite schedules any gust, and the
-  // second reads that same window. Its own next gust is already in the future
-  // when it steps, so it never draws a different one.
-  stepSky(
-    first.sky,
-    dtMs,
-    elapsedMs,
-    gustRandom(state.seed, first.sky.nextGustAt),
-  );
-  second.sky.gustUntil = first.sky.gustUntil;
-  second.sky.gustDir = first.sky.gustDir;
-  second.sky.nextGustAt = first.sky.nextGustAt;
-  stepSky(second.sky, dtMs, elapsedMs);
+  // One weather on the whole sky: the schedule says which window is open, and
+  // both skies are handed it before they step. Keeping `nextGustAt` in the
+  // future stops the shared physics from scheduling a gust of its own, so the
+  // duel's weather is the seed's schedule rather than a per-tick draw.
+  const gust = gustAt(state.gusts, elapsedMs);
+  for (const player of state.players) {
+    player.sky.gustUntil = gust.gusting ? gust.untilMs : 0;
+    player.sky.gustDir = gust.dir;
+    player.sky.nextGustAt = gust.nextMs;
+    stepSky(player.sky, dtMs, elapsedMs);
+  }
 
   const phase = elapsedMs / TUNING.playerSwayMs;
   const firstLine = readLine(first, phase);
   const secondLine = readLine(second, phase);
   const crossed = stringsCross(firstLine.points, secondLine.points) !== null;
-  const gusting = elapsedMs < first.sky.gustUntil;
+  const gusting = gust.gusting;
 
   const sides = [
     { player: first, line: firstLine },

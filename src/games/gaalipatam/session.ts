@@ -9,7 +9,7 @@ import { seasonKey } from "../config.js";
 import { loadPlayer } from "../player.js";
 import { istStamp } from "../time.js";
 import type { RivalKind } from "./rules.js";
-import { scoreRun } from "./rules.js";
+import { MAX_STRAIN_RATE, scoreRun } from "./rules.js";
 import { TUNING } from "./tuning.js";
 
 /**
@@ -55,6 +55,51 @@ const CONSTANT_INPUT_CUTS = 10;
 
 /** The hold-time spread, in milliseconds, under which input looks constant. */
 const MIN_HOLD_SD_MS = 15;
+
+/**
+ * How far a report may disagree with the server's clock, in milliseconds.
+ *
+ * The client's start call and the clock's own skew are not exact, so a finish
+ * a little early and a cut stamped a little late are still a played evening.
+ */
+const FINISH_TOLERANCE_MS = 1_000;
+
+/**
+ * The earliest point an honest evening can end before the clock.
+ *
+ * The hunter is the only thing that ends the evening early: it goes up at
+ * `hunterAtMs`, and a finish that arrives before that cannot describe a played
+ * round. A script that starts and reports at once is refused here; a played
+ * run that lost to the hunter is stored like any other.
+ */
+const EARLIEST_EARLY_END_MS = TUNING.hunterAtMs - FINISH_TOLERANCE_MS;
+
+/**
+ * The longest step the solo view simulates in one animation frame.
+ *
+ * `Gaali.tsx` caps a frame at 50 ms, so the browser's strain gauge can never
+ * gain more than one such step between the value it reports and the clamp.
+ */
+const CLIENT_STEP_MS = 50;
+
+/**
+ * The lowest pre-cut strain an honest hold can report.
+ *
+ * The browser captures `strainHeld` before the step that fills the gauge, so
+ * the last honest value is at least one step below the cut threshold. Deriving
+ * the floor from `MAX_STRAIN_RATE` keeps this bound in step with the rules
+ * instead of repeating their strain formula here.
+ */
+const MIN_HONEST_STRAIN_HELD = 1 - MAX_STRAIN_RATE * (CLIENT_STEP_MS / 1_000);
+
+/**
+ * The least number of cuts a run needs before its rival kinds say anything.
+ *
+ * The evening alternates rival and fast kites; by eight cuts a played run has
+ * seen both labels, and a repeated rival id is impossible because every spawn
+ * gets a fresh id.
+ */
+const KINDS_CHECK_CUTS = 8;
 
 /**
  * Why a report is unscorable rather than merely suspicious: a cut outside the
@@ -138,8 +183,10 @@ const hasImpossibleStreak = (events: CutEvent[]): boolean => {
  * trusts the order it is handed. The remaining checks are the detection
  * heuristics: more cuts than the strain rates allow, more cuts inside one
  * streak window than the engine can physically land, every hold at the
- * clamped cut strain (a real hold is always below it), no spread in the hold
- * times, and no pointer samples at all.
+ * clamped cut strain (a real hold is always below it), a hold far below the
+ * threshold an honest cut can reach, rival kinds a real evening cannot report,
+ * a repeated rival, no spread in the hold times, and no pointer samples at
+ * all.
  */
 export const validateSoloRun = (input: {
   events: CutEvent[];
@@ -167,6 +214,36 @@ export const validateSoloRun = (input: {
 
   if (events.length > 0 && events.every((event) => event.strainHeld === 1)) {
     flags.push("perfect_holds");
+  }
+
+  // The browser captures the strain held before the cutting step, so an honest
+  // hold is never at the clamp and never far below it either: one 50 ms step
+  // cannot add more than `MAX_STRAIN_RATE * 0.05` strain.
+  if (
+    events.some(
+      (event) =>
+        event.strainHeld >= 1 || event.strainHeld < MIN_HONEST_STRAIN_HELD,
+    )
+  ) {
+    flags.push("impossible_hold");
+  }
+
+  // The evening alternates rival and fast kites, and a played run of this
+  // length has seen both; a single kind means the labels were picked, not
+  // earned.
+  if (
+    events.length >= KINDS_CHECK_CUTS &&
+    !(
+      events.some((event) => event.kind === "rival") &&
+      events.some((event) => event.kind === "fast")
+    )
+  ) {
+    flags.push("implausible_kinds");
+  }
+
+  // Every spawn gets a fresh id, so an honest run never reports a rival twice.
+  if (new Set(events.map((event) => event.rivalId)).size !== events.length) {
+    flags.push("duplicate_rival");
   }
 
   if (
@@ -218,10 +295,13 @@ export const startSoloRun = async (userId: number): Promise<SoloStart> => {
  * A missing run, another player's run, or a run that is already done all
  * answer "stale": the guarded close in the model means a repeated finish can
  * never score twice. A report the round could not contain answers "invalid"
- * and is not stored. Otherwise the stored score, cuts, streak and flags are
- * the server's figures, and the result reports the run's rank and the day's
- * runs left. A run past the daily cap is stored `ranked = false` so the board
- * cannot use it, and reports rank 0 with no board read.
+ * and is not stored; that includes a finish arriving before the evening could
+ * have been played at all (the hunter is the earliest honest ending) or a cut
+ * stamped later than the server has been observing. Otherwise the stored
+ * score, cuts, streak and flags are the server's figures, and the result
+ * reports the run's rank and the day's runs left. Whether the run is ranked (a
+ * fourth run of the day is not) is decided by the guarded close itself, so two
+ * finishes racing cannot both rank.
  */
 export const finishSoloRun = async (
   input: SoloFinishInput,
@@ -231,6 +311,26 @@ export const finishSoloRun = async (
     return "stale";
   }
 
+  // The server observed the evening from the moment it opened the run; the
+  // client's own clock is never read. A finish is only scorable when the
+  // server has been observing long enough for the round the report describes:
+  // at least until the hunter could have ended it, and at least up to the last
+  // cut the report claims. A full evening satisfies both; so does an evening
+  // the hunter cut short.
+  const startedAtMs = Date.parse(run.startedAt);
+  const observedMs = Date.now() - startedAtMs;
+  const lastReportedMs = input.events.reduce(
+    (latest, event) => Math.max(latest, event.atMs),
+    0,
+  );
+  if (
+    !Number.isFinite(startedAtMs) ||
+    observedMs < EARLIEST_EARLY_END_MS ||
+    observedMs + FINISH_TOLERANCE_MS < lastReportedMs
+  ) {
+    return "invalid";
+  }
+
   const validation = validateSoloRun({
     events: input.events,
     telemetry: input.telemetry,
@@ -238,13 +338,13 @@ export const finishSoloRun = async (
   });
   if (unscorable(validation.flags)) return "invalid";
 
-  // Counted before the guarded close: `done` is the runs before this one, so
-  // this finish is the `done + 1`-th run of the day.
+  // Kept for the "runs left" display only: the ranked decision now belongs to
+  // the guarded update, which counts the day's done runs in the same
+  // statement, so two racing finishes cannot both slip inside the cap.
   const done = await countDoneRuns({
     userId: input.userId,
     dayKey: run.dayKey,
   });
-  const ranked = done < TUNING.runsPerDay;
   const flagged = validation.flags.length > 0;
 
   const closed = await finishArcadeRun({
@@ -256,10 +356,14 @@ export const finishSoloRun = async (
     telemetry: JSON.stringify(input.telemetry),
     flagged,
     flagReason: flagged ? validation.flags.join(", ") : null,
-    ranked,
+    runsPerDay: TUNING.runsPerDay,
   });
   if (!closed) return "stale";
 
+  // Whether the close ranked the run is the stored row's fact, never the
+  // pre-close read's guess.
+  const stored = await getArcadeRun(run.id);
+  const ranked = stored?.ranked === true;
   const rank = ranked
     ? await getArcadeRank({ dayKey: run.dayKey, userId: input.userId })
     : { rank: 0, players: 0 };

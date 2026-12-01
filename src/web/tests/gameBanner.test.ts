@@ -1,7 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { GameBannerView } from "../src/components/GameBanner";
+import { DuelBanner, GameBannerView } from "../src/components/GameBanner";
 import type { GameLive } from "../src/api";
 import { istWeekLabel } from "../src/format";
 import { bannerContent, PLAY_LINK, RUNS_LINK } from "../src/gameBanner";
@@ -134,5 +134,21 @@ describe("bannerContent", () => {
       action: "Your runs",
       line: "Run done: 1,480 points.",
     });
+  });
+});
+
+describe("the arcade entry rows", () => {
+  it("opens the duel from the home banner", () => {
+    const html = renderToStaticMarkup(React.createElement(DuelBanner));
+
+    expect(html).toContain("Duel a friend");
+    expect(html).toContain('href="#/duel"');
+    expect(html).toContain("game-banner");
+    // The same one-native-control row as the league banner, no external link.
+    expect(html.match(/<a /g)).toHaveLength(1);
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("target=");
+    expect(html).not.toContain("https://t.me");
+    expect(html).toContain('aria-hidden="true"');
   });
 });

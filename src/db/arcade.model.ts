@@ -212,6 +212,12 @@ export const getArcadeRun = async (
  *
  * The `status = 'active'` guard is the double-finish protection: a second call
  * changes no row, so it neither scores nor overwrites the stored result.
+ *
+ * `ranked` is decided inside the same guarded statement: the subquery counts
+ * the player's already-done runs for this `day_key`, so a run past the cap is
+ * stored unranked and two finishes racing cannot both claim a place. The
+ * subquery sees the table before this statement's own row changes, so a first
+ * run counts no done runs and ranks; a fourth counts three and does not.
  */
 export const finishArcadeRun = async (input: {
   id: number;
@@ -222,14 +228,21 @@ export const finishArcadeRun = async (input: {
   telemetry: string;
   flagged: boolean;
   flagReason: string | null;
-  /** A fourth run of the day is stored unranked and cannot move the board. */
-  ranked: boolean;
+  /** The day's cap on ranked runs; a later run is stored unranked. */
+  runsPerDay: number;
 }): Promise<boolean> => {
   const result = await turso.execute({
     sql: `UPDATE arcade_runs
           SET score = ?, cuts = ?, longest_streak = ?, events = ?,
               telemetry = ?, status = 'done', flagged = ?, flag_reason = ?,
-              ranked = ?, finished_at = ?
+              finished_at = ?,
+              ranked = CASE WHEN (
+                SELECT COUNT(*) FROM arcade_runs AS earlier
+                WHERE earlier.game = 'gaalipatam'
+                  AND earlier.user_id = arcade_runs.user_id
+                  AND earlier.day_key = arcade_runs.day_key
+                  AND earlier.status = 'done'
+              ) < ? THEN 1 ELSE 0 END
           WHERE id = ? AND status = 'active'`,
     args: [
       input.score,
@@ -239,8 +252,8 @@ export const finishArcadeRun = async (input: {
       input.telemetry,
       input.flagged ? 1 : 0,
       input.flagReason,
-      input.ranked ? 1 : 0,
       new Date().toISOString(),
+      input.runsPerDay,
       input.id,
     ],
   });

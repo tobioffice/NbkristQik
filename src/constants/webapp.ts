@@ -60,7 +60,9 @@ export type AppPage =
   | "library"
   | "issues"
   | "issues/new"
-  | "papers";
+  | "papers"
+  | "gaali"
+  | "duel";
 
 /** The same section as a Mini App button target or a direct link. */
 export const appPageUrl = (

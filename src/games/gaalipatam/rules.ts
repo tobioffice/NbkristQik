@@ -48,6 +48,19 @@ const STRAIN_DECAY = 1.2;
 const AGGRESSIVE_ESCAPE = 0.55;
 
 /**
+ * The most strain a saw can build per second: the base rate, the speed term at
+ * its cap and full line tension, multiplied by the gust's strain boost.
+ *
+ * The solo browser reports the strain it held before the cutting step, so an
+ * honest hold is never more than one client step below the cut threshold; the
+ * server's `impossible_hold` check derives its floor from this rate instead of
+ * repeating the strain formula.
+ */
+export const MAX_STRAIN_RATE =
+  (TUNING.strainBase + SPEED_STRAIN_CAP + TUNING.strainTension) *
+  TUNING.gustStrain;
+
+/**
  * Advance one crossed rival by `input.dtMs`.
  *
  * A fast saw on a taut line builds strain; a stopped or slow one lets it
@@ -64,10 +77,11 @@ export function advanceCrossing(
 
   if (input.speed > TUNING.sawMinSpeed && input.tension > SAW_MIN_TENSION) {
     const rate =
-      TUNING.strainBase +
-      Math.min(SPEED_STRAIN_CAP, input.speed / TUNING.strainSpeedDivisor) +
-      input.tension * TUNING.strainTension;
-    rival.strain += rate * (input.gusting ? TUNING.gustStrain : 1) * dt;
+      (TUNING.strainBase +
+        Math.min(SPEED_STRAIN_CAP, input.speed / TUNING.strainSpeedDivisor) +
+        input.tension * TUNING.strainTension) *
+      (input.gusting ? TUNING.gustStrain : 1);
+    rival.strain += rate * dt;
   } else {
     rival.strain = Math.max(0, rival.strain - STRAIN_DECAY * dt);
   }

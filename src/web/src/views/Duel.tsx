@@ -13,6 +13,11 @@ import {
   type DuelSideSnapshot,
   type EndFrame,
 } from "../../../games/gaalipatam/protocol.js";
+import { currentWind } from "../../../games/gaalipatam/physics.js";
+import {
+  gustAt,
+  gustSchedule,
+} from "../../../games/gaalipatam/weather.js";
 import { SkeletonRows } from "../components/FeedbackStates";
 import { drawSky, type SkyKite, type SkyScene } from "../gaali/draw";
 import {
@@ -70,6 +75,13 @@ export type DuelViewState =
       shareNote?: DuelShareNote;
     }
   | { kind: "live"; opponent: string }
+  | {
+      kind: "lost";
+      /** The opponent, when the match had one. */
+      opponent?: string;
+      /** What happened, when the wrapper has a more precise note. */
+      note?: string | null;
+    }
   | {
       kind: "done";
       outcome: DuelOutcome;
@@ -299,6 +311,43 @@ export const DuelView = ({
     );
   }
 
+  if (view.kind === "lost") {
+    return (
+      <div className="page">
+        <Head
+          title="Connection lost"
+          note="The duel lost its connection, so the match is forfeited."
+        />
+        <div className="page-body">
+          <div className="form-block">
+            <div className="profile-group run-result">
+              <ResultRow
+                label="Opponent"
+                value={view.opponent || "A player"}
+              />
+              <ResultRow label="Result" value="Forfeit" />
+            </div>
+            {view.note ? (
+              <p className="hint-line" style={{ marginTop: 10 }}>
+                {view.note}
+              </p>
+            ) : null}
+            <div className="btn-row">
+              {onAgain ? (
+                <button className="btn-ink" type="button" onClick={onAgain}>
+                  Duel again
+                </button>
+              ) : null}
+              <button className="btn-outline" type="button" onClick={onSolo}>
+                Fly the evening
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (view.kind === "done") {
     return (
       <div className="page">
@@ -409,26 +458,37 @@ const sideSky = (side: DuelSideSnapshot): SkyState => ({
  * draw helpers, so a line the server scores is the line painted here. The two
  * gauges on the opponent's kite are the race read back from the snapshot:
  * blue is this player's saw on the other line, grey is the other saw on this
- * player's.
+ * player's. The weather is the seed's schedule, the same one the server
+ * simulates, so the wind streaks and the gust telegraph land on time.
  */
-const sceneOf = (
+// eslint-disable-next-line react-refresh/only-export-components
+export const duelScene = (
   pair: DuelPair,
   nowMs: number,
   startedAtMs: number,
+  seed: number,
 ): SkyScene => {
+  const elapsedMs = nowMs - startedAtMs;
+  const gust = gustAt(gustSchedule(seed), elapsedMs);
+  // The server's own wind for this instant, so the strings' sag and the gust
+  // streaks point the way the duel is blowing.
+  const wind = currentWind(elapsedMs, gust.untilMs, gust.dir);
   const phase = duelPhase(nowMs, startedAtMs);
   const you: SkyKite = {
     anchor: pair.you.anchor,
-    sky: sideSky(pair.you),
+    sky: { ...sideSky(pair.you), wind },
     phase,
   };
   const them: SkyKite = {
     anchor: pair.them.anchor,
-    sky: sideSky(pair.them),
+    sky: { ...sideSky(pair.them), wind },
     phase,
+    // The opponent is the hunter's tone — an outline and a label, never a
+    // filled field — with its own name.
+    label: "Opponent",
     rival: {
       id: "them",
-      kind: "rival",
+      kind: "hunter",
       strain: pair.you.strain,
       escape: pair.them.strain,
       dodge: null,
@@ -440,10 +500,8 @@ const sceneOf = (
     hunter: null,
     hunterStrain: null,
     nowMs,
-    // The duel client renders snapshots, not a weather simulation: a gust is
-    // never painted, and the "gust imminent" telegraph must not fire.
-    gusting: false,
-    gustInMs: Number.POSITIVE_INFINITY,
+    gusting: gust.gusting,
+    gustInMs: Math.max(0, gust.nextMs - elapsedMs),
   };
 };
 
@@ -452,12 +510,20 @@ interface DuelSkyProps {
   read: (nowMs: number) => DuelPair | null;
   /** When the match opened, for the strings' sway phase. */
   startedAtMs: number;
+  /** The match's weather seed, so the client paints the server's gusts. */
+  seed: number;
   width: number;
   height: number;
 }
 
 /** The two-kite sky, painted every animation frame from the snapshot buffer. */
-const DuelSky = ({ read, startedAtMs, width, height }: DuelSkyProps) => {
+const DuelSky = ({
+  read,
+  startedAtMs,
+  seed,
+  width,
+  height,
+}: DuelSkyProps) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -484,7 +550,7 @@ const DuelSky = ({ read, startedAtMs, width, height }: DuelSkyProps) => {
         ctx.scale(fit.scale, fit.scale);
         drawSky(
           ctx,
-          sceneOf(pair, nowMs, startedAtMs),
+          duelScene(pair, nowMs, startedAtMs, seed),
           DUEL_WORLD.width,
           DUEL_WORLD.height,
         );
@@ -494,7 +560,7 @@ const DuelSky = ({ read, startedAtMs, width, height }: DuelSkyProps) => {
     };
     raf = requestAnimationFrame(paint);
     return () => cancelAnimationFrame(raf);
-  }, [read, startedAtMs, width, height]);
+  }, [read, startedAtMs, seed, width, height]);
 
   return (
     <canvas
@@ -610,6 +676,7 @@ const DuelRoom = ({
   const { tgUser, initData } = useTelegramIdentity();
   const [session, setSession] = useState<DuelSession | null>(null);
   const [opponent, setOpponent] = useState("");
+  const [seed, setSeed] = useState(0);
   const [end, setEnd] = useState<EndFrame | null>(null);
   const [challengeBusy, setChallengeBusy] = useState(false);
   const [queueNote, setQueueNote] = useState<string | null>(null);
@@ -659,6 +726,7 @@ const DuelRoom = ({
       onState: (next) => {
         if (next.kind === "live") {
           setOpponent(next.opponent);
+          setSeed(next.seed);
           setStartedAtMs(performance.now());
         }
         setSession(next);
@@ -775,11 +843,13 @@ const DuelRoom = ({
   }, [code, leave, onRequeue]);
 
   /**
-   * Mint and share a challenge link, then open its room.
+   * Mint a challenge link, then open its room and host it.
    *
-   * The queue is left first, so no match can land while the share sheet is
-   * open. The owner then opens `#/duel/<code>` and the socket claims the room
-   * with `host`; the shared link brings the friend into the same code.
+   * The owner's socket has to claim the room before the link is handed out: if
+   * the share sheet opened first, a friend tapping through could reach a room
+   * with no host and be told it was closed. So this navigates straight to the
+   * waiting screen, whose Share and Copy buttons are taps that keep the user
+   * activation the share sheet needs.
    */
   const challenge = useCallback(async (): Promise<void> => {
     if (challengingRef.current || !tgUser) return;
@@ -794,13 +864,10 @@ const DuelRoom = ({
     try {
       const room = await createChallengeRoom({ userId: tgUser, initData });
       // Hand the room up before navigating: the parent outlives the hash
-      // change, so the waiting screen still has the link when the sheet or
-      // the clipboard cannot open.
+      // change, so the waiting screen still has the link.
       onInvite(room);
-      const shared = await shareThroughSheet(room.link);
-      if (!shared) await copyLink(room.link);
-      // A cancel while the sheet was up leaves the room hostless, not the
-      // player dragged back into it.
+      // A cancel while the mint was in flight leaves the room hostless, not
+      // the player dragged back into it.
       if (!aliveRef.current) return;
       window.location.hash = `#/duel/${encodeURIComponent(room.code)}`;
     } catch {
@@ -880,6 +947,8 @@ const DuelRoom = ({
       link: waitingLink ?? undefined,
       shareNote: shareNote ?? undefined,
     };
+  } else if (session.kind === "lost") {
+    view = { kind: "lost", opponent };
   } else if (session.kind === "no-host") {
     const room = session.code !== null;
     view = {
@@ -911,6 +980,7 @@ const DuelRoom = ({
             <DuelSky
               read={readSky}
               startedAtMs={startedAtMs}
+              seed={seed}
               width={size.width}
               height={size.height}
             />

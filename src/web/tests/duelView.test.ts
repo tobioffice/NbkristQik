@@ -3,13 +3,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SnapshotFrame } from "../../games/gaalipatam/protocol.js";
 import { TUNING } from "../../games/gaalipatam/tuning.js";
+import { gustSchedule } from "../../games/gaalipatam/weather.js";
+import { drawSky, rivalTone } from "../src/gaali/draw";
 import {
+  connectDuel,
   createChallengeRoom,
   createDuelMotion,
   duelPhase,
   socketUrl,
 } from "../src/gaali/live";
-import { DuelView } from "../src/views/Duel";
+import { DuelView, duelScene } from "../src/views/Duel";
 
 /**
  * The duel screen's markup, server-rendered.
@@ -46,6 +49,14 @@ describe("DuelView", () => {
     const html = render({ kind: "no-host", name: "Ravi" });
     expect(html).toContain("Ravi");
     expect(html).toContain("Fly the evening");
+  });
+
+  it("renders a lost connection as a forfeit, not an empty queue", () => {
+    const html = render({ kind: "lost", opponent: "Meera" });
+    expect(html).toContain("Connection lost");
+    expect(html).toContain("forfeited");
+    expect(html).toContain("Meera");
+    expect(html).not.toContain("Looking for an opponent");
   });
 
   it("renders the needs-telegram state", () => {
@@ -148,6 +159,89 @@ describe("DuelView", () => {
   });
 });
 
+// ---------- the duel sky ----------
+
+/** A recording 2D context: every method is a no-op and paint calls are read. */
+const recordingContext = (): {
+  ctx: CanvasRenderingContext2D;
+  texts: string[];
+  paints: string[];
+} => {
+  const texts: string[] = [];
+  const paints: string[] = [];
+  const target: Record<string, unknown> = {};
+  const ctx = new Proxy(target, {
+    get(store, property: string) {
+      if (property in store) return store[property];
+      if (property === "fillText") {
+        return (text: string) => texts.push(text);
+      }
+      return () => undefined;
+    },
+    set(store, property: string, value: unknown) {
+      if (property === "fillStyle" || property === "strokeStyle") {
+        paints.push(String(value));
+      }
+      store[property] = value;
+      return true;
+    },
+  }) as unknown as CanvasRenderingContext2D;
+  return { ctx, texts, paints };
+};
+
+describe("the duel sky", () => {
+  const pair = () => {
+    const frame = snapshot(100, 360);
+    return { you: frame.you, them: frame.them };
+  };
+
+  it("takes its gust from the match's seed, on the schedule's edge", () => {
+    const startedAt = 1_000;
+    const seed = 42;
+    const first = gustSchedule(seed)[0];
+
+    const before = duelScene(
+      pair(),
+      startedAt + first.fromMs - 1_000,
+      startedAt,
+      seed,
+    );
+    // One second before the window: calm, and inside the telegraph's window.
+    expect(before.gusting).toBe(false);
+    expect(before.gustInMs).toBe(1_000);
+
+    const during = duelScene(
+      pair(),
+      startedAt + first.fromMs + 100,
+      startedAt,
+      seed,
+    );
+    expect(during.gusting).toBe(true);
+    // The streaks point the way the schedule's gust blows.
+    expect(Math.sign(during.player.sky.wind)).toBe(first.dir);
+  });
+
+  it("draws the opponent as the red outline with a label, not a grey rival", () => {
+    const seed = 42;
+    const scene = duelScene(
+      pair(),
+      1_000 + gustSchedule(seed)[0].fromMs + 100,
+      1_000,
+      seed,
+    );
+    const opponent = scene.rivals[0];
+    expect(rivalTone(opponent)).toBe("hunter");
+    expect(opponent.label).toBe("Opponent");
+
+    const { ctx, texts, paints } = recordingContext();
+    drawSky(ctx, scene, 480, 800);
+    expect(texts).toContain("Opponent");
+    expect(texts).not.toContain("Hunter");
+    // The opponent's outline and label use the design's danger tone.
+    expect(paints).toContain("#f88277");
+  });
+});
+
 // ---------- the live client's pure pieces ----------
 
 const snapshot = (youX: number, themX: number): SnapshotFrame => ({
@@ -234,5 +328,176 @@ describe("the duel client", () => {
     expect(
       (init.headers as Record<string, string>)["X-Telegram-Init-Data"],
     ).toBe("signed-init-data");
+  });
+});
+
+// ---------- the socket state machine ----------
+
+/**
+ * A stand-in for the browser's WebSocket: the tests drive the frames the
+ * server would send and read the frames the client would send. Node has no
+ * browser socket, and the state machine is what matters here, not the network.
+ */
+class FakeWebSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 3;
+  static instances: FakeWebSocket[] = [];
+
+  readyState = FakeWebSocket.CONNECTING;
+  readonly sent: string[] = [];
+  readonly url: string;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(url: string) {
+    this.url = url;
+    FakeWebSocket.instances.push(this);
+  }
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(): void {
+    this.readyState = FakeWebSocket.CLOSED;
+  }
+
+  /** The test's end of the wire. */
+  open(): void {
+    this.readyState = FakeWebSocket.OPEN;
+    this.onopen?.();
+  }
+
+  receive(frame: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(frame) });
+  }
+
+  serverClose(code: number): void {
+    this.readyState = FakeWebSocket.CLOSED;
+    this.onclose?.({ code });
+  }
+
+  frames(): Record<string, unknown>[] {
+    return this.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
+  }
+
+  sentOf(type: string): Record<string, unknown>[] {
+    return this.frames().filter((frame) => frame.t === type);
+  }
+}
+
+describe("the duel client's socket state machine", () => {
+  const noopMessage = (): void => undefined;
+
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Open a challenge socket and get it past `hello`/`ready`. */
+  const joinRoom = (onState: (session: unknown) => void) => {
+    connectDuel({
+      identity: { userId: "7" },
+      code: "a1b2c3d4",
+      onSnapshot: noopMessage,
+      onEnd: noopMessage,
+      onState,
+    });
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    expect(socket.sentOf("hello")).toHaveLength(1);
+    socket.receive({ t: "ready" });
+    return socket;
+  };
+
+  it("retries a hostless join once, then pairs the friend", () => {
+    const onState = vi.fn();
+    const socket = joinRoom(onState);
+
+    // The host claim is refused (the room was minted for another account), so
+    // the friend joins; the owner has not hosted yet, so that join is refused
+    // too.
+    socket.receive({ t: "no-host", code: "a1b2c3d4" });
+    expect(socket.sentOf("join")).toHaveLength(1);
+    socket.receive({ t: "no-host", code: "a1b2c3d4" });
+    expect(socket.sentOf("join")).toHaveLength(1);
+
+    // One retry after the delay, not a burst.
+    vi.advanceTimersByTime(1_499);
+    expect(socket.sentOf("join")).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(socket.sentOf("join")).toHaveLength(2);
+
+    // The owner has hosted by now; the retry opens the match and the seed
+    // travels with it.
+    socket.receive({
+      t: "matched",
+      duelId: 12,
+      opponent: { id: 8, name: "Meera" },
+      seed: 4_242,
+    });
+    expect(onState).toHaveBeenLastCalledWith({
+      kind: "live",
+      opponent: "Meera",
+      seed: 4_242,
+    });
+  });
+
+  it("falls back to no-host after the one retry fails", () => {
+    const onState = vi.fn();
+    const socket = joinRoom(onState);
+
+    socket.receive({ t: "no-host", code: "a1b2c3d4" });
+    socket.receive({ t: "no-host", code: "a1b2c3d4" });
+    vi.advanceTimersByTime(1_500);
+    socket.receive({ t: "no-host", code: "a1b2c3d4" });
+
+    expect(onState).toHaveBeenLastCalledWith({
+      kind: "no-host",
+      code: "a1b2c3d4",
+      note: null,
+    });
+    vi.advanceTimersByTime(5_000);
+    expect(socket.sentOf("join")).toHaveLength(2);
+  });
+
+  it("reports a lost connection when a live match's socket closes", () => {
+    const onState = vi.fn();
+    connectDuel({
+      identity: { userId: "7" },
+      code: null,
+      onSnapshot: noopMessage,
+      onEnd: noopMessage,
+      onState,
+    });
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    socket.receive({ t: "ready" });
+    socket.receive({ t: "queued" });
+    socket.receive({
+      t: "matched",
+      duelId: 12,
+      opponent: { id: 8, name: "Meera" },
+      seed: 7,
+    });
+    expect(onState).toHaveBeenLastCalledWith({
+      kind: "live",
+      opponent: "Meera",
+      seed: 7,
+    });
+
+    // A half-open or dropped socket mid-match is a forfeit, not a silent
+    // return to the queue.
+    socket.serverClose(1_006);
+    expect(onState).toHaveBeenLastCalledWith({ kind: "lost" });
   });
 });

@@ -56,6 +56,28 @@ const ChevronIcon = () => (
 /** The arcade's solo evening, the arcade banner's in-app destination. */
 const GAALI_LINK = "#/gaali";
 
+/** The duel, the second arcade banner's in-app destination. */
+const DUEL_LINK = "#/duel";
+
+const DuelIcon = () => (
+  <svg
+    aria-hidden="true"
+    xmlns="http://www.w3.org/2000/svg"
+    width="20"
+    height="20"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M6 2 10 6 6 14 2 6z" />
+    <path d="M18 8 21 11 18 17 15 11z" />
+    <path d="M6 14v3M18 17v3" />
+  </svg>
+);
+
 const KiteIcon = () => (
   <svg
     aria-hidden="true"
@@ -139,10 +161,45 @@ const ArcadeBanner = () => {
 };
 
 /**
+ * The third way in: a private duel with a friend, in the same single-link row.
+ *
+ * The challenge code is minted from the queue screen, so the duel screen needs
+ * its own door from home; without it the challenge link would arrive at a
+ * room its owner could never open.
+ */
+export const DuelBanner = () => {
+  const onClick = () => {
+    haptic.tap();
+  };
+
+  return (
+    <div className="game-banner-slot">
+      <a className="game-banner" href={DUEL_LINK} onClick={onClick}>
+        <span className="game-banner__icon">
+          <DuelIcon />
+        </span>
+        <span className="game-banner__body">
+          <span className="game-banner__title">Duel a friend</span>
+          <span className="game-banner__line">
+            First clean cut wins. Send a challenge link.
+          </span>
+        </span>
+        <span className="game-banner__end">
+          <span className="game-banner__action">
+            Duel
+            <ChevronIcon />
+          </span>
+        </span>
+      </a>
+    </div>
+  );
+};
+
+/**
  * The banner's data half. Identity arrives after the Telegram SDK does, so the
  * request starts again when it does; an aborted read is a tab switch, not an
  * error. The painted copy stays usable while a new answer is on the way. The
- * arcade banner needs no answer, so it renders beside the league banner.
+ * arcade banners need no answer, so they render beside the league banner.
  */
 export default function GameBanner({
   tgUser,
@@ -172,6 +229,7 @@ export default function GameBanner({
     <>
       <GameBannerView live={live} />
       <ArcadeBanner />
+      <DuelBanner />
     </>
   );
 }

@@ -48,7 +48,7 @@ const cut = (over: Record<string, unknown> = {}) => ({
   atMs: 2_000,
   rivalId: "rival-1",
   kind: "rival",
-  strainHeld: 0.8,
+  strainHeld: 0.95,
   ...over,
 });
 
@@ -175,7 +175,7 @@ describe("POST /api/arcade/solo/finish", () => {
         atMs: 8_000,
         rivalId: "rival-2",
         kind: "fast",
-        strainHeld: 0.42,
+        strainHeld: 0.95,
         score: 99_999,
       }),
     ];
@@ -187,8 +187,8 @@ describe("POST /api/arcade/solo/finish", () => {
       userId: 7,
       runId: 41,
       events: [
-        { atMs: 2_000, rivalId: "rival-1", kind: "rival", strainHeld: 0.8 },
-        { atMs: 8_000, rivalId: "rival-2", kind: "fast", strainHeld: 0.42 },
+        { atMs: 2_000, rivalId: "rival-1", kind: "rival", strainHeld: 0.95 },
+        { atMs: 8_000, rivalId: "rival-2", kind: "fast", strainHeld: 0.95 },
       ],
       telemetry: { samples: 200, holdMeanMs: 800, holdSdMs: 90 },
     });

@@ -28,6 +28,21 @@ export const CLOSE_UNAUTHENTICATED = 4_001;
 /** Close code for a frame that is not JSON text. */
 export const CLOSE_UNSUPPORTED = 1_003;
 
+/**
+ * Close code for a connection past the account's concurrent-socket cap.
+ *
+ * The client shows a plain "open in another tab" note rather than retrying: the
+ * account already has its allowed sockets open.
+ */
+export const CLOSE_TOO_MANY_CONNECTIONS = 4_002;
+
+/**
+ * Close code for an authenticated socket that sat idle (no queue, room or
+ * match) for the server's idle window. It frees the account's connection slot
+ * without ever having played.
+ */
+export const CLOSE_IDLE_TIMEOUT = 4_003;
+
 /** One player's side of a snapshot: where their string runs, and its strain. */
 export interface DuelSideSnapshot {
   /** The player's anchor on the terrace. */

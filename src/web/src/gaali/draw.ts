@@ -33,6 +33,11 @@ export interface SkyKite {
    * the player sees, never a second sway computed here.
    */
   phase: number;
+  /**
+   * The kite's label when it is drawn as an outline. The duel's opponent is
+   * the hunter's tone with its own name, never a filled red field.
+   */
+  label?: string;
 }
 
 /** Everything one frame of the sky draws. */
@@ -229,10 +234,25 @@ const drawTerrace = (
   }
 };
 
+/**
+ * How a rival is drawn: the ordinary grey kite, or the hunter's red outline.
+ *
+ * A duel opponent is flown as a rival with the hunter's kind, so it gets the
+ * outline and label instead of the grey fill the other rivals wear.
+ */
+export const rivalTone = (rival: SkyKite): "rival" | "hunter" =>
+  rival.rival?.kind === "hunter" ? "hunter" : "rival";
+
 /** A spool dot where each string meets the terrace. */
 const drawAnchors = (ctx: CanvasRenderingContext2D, scene: SkyScene): void => {
   drawAnchor(ctx, scene.player.anchor, PLAYER);
-  for (const rival of scene.rivals) drawAnchor(ctx, rival.anchor, RIVAL);
+  for (const rival of scene.rivals) {
+    drawAnchor(
+      ctx,
+      rival.anchor,
+      rivalTone(rival) === "hunter" ? HUNTER : RIVAL,
+    );
+  }
   if (scene.hunter) drawAnchor(ctx, scene.hunter.anchor, HUNTER);
 };
 
@@ -266,13 +286,14 @@ const drawStrings = (
   );
   for (let index = 0; index < scene.rivals.length; index += 1) {
     const rival = scene.rivals[index];
+    const hunter = rivalTone(rival) === "hunter";
     drawString(
       ctx,
       rival.anchor,
       rival.sky,
       phases.rivals[index],
-      LINE,
-      1.2,
+      hunter ? HUNTER_STRING : LINE,
+      hunter ? 1.5 : 1.2,
       height,
     );
   }
@@ -320,7 +341,8 @@ const drawString = (
 /** The kites, their tails and the gauges of any crossing in progress. */
 const drawKites = (ctx: CanvasRenderingContext2D, scene: SkyScene): void => {
   for (const rival of scene.rivals) {
-    drawKite(ctx, rival.sky.kite.x, rival.sky.kite.y, "rival");
+    const tone = rivalTone(rival);
+    drawKite(ctx, rival.sky.kite.x, rival.sky.kite.y, tone, rival.label);
     if (rival.rival) {
       drawGauges(
         ctx,
@@ -329,7 +351,7 @@ const drawKites = (ctx: CanvasRenderingContext2D, scene: SkyScene): void => {
         rival.rival.strain,
         PLAYER,
         rival.rival.escape,
-        RIVAL,
+        tone === "hunter" ? HUNTER : RIVAL,
       );
     }
   }
@@ -356,6 +378,7 @@ const drawKite = (
   x: number,
   y: number,
   tone: "player" | "rival" | "hunter",
+  label?: string,
 ): void => {
   const fill = tone === "player" ? PLAYER : tone === "rival" ? RIVAL : null;
   ctx.beginPath();
@@ -385,7 +408,7 @@ const drawKite = (
     ctx.font = LABEL_FONT;
     ctx.fillStyle = HUNTER;
     ctx.textAlign = "left";
-    ctx.fillText("Hunter", x + 13, y + 4);
+    ctx.fillText(label ?? "Hunter", x + 13, y + 4);
   }
 };
 

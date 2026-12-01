@@ -197,6 +197,9 @@ their points. A run is one finished daily quiz attempt; a duel is not one.
 ## Production deployment
 
 The bot runs as the `nbkristqik` **systemd** service on the production server.
+The host also needs the arcade duel's nginx upgrade location before the first
+deploy; see the live-duel block under
+[Security boundaries](#security-boundaries).
 The server has very little RAM, so the TypeScript build runs on the deploy
 machine and only `dist/` and the built static surfaces are shipped:
 
@@ -604,6 +607,29 @@ were stored.
   ```
 
   Run `nginx -t` and reload after adding it, like the `/internal/` block.
+
+  The app already bounds the endpoint: one account may hold four sockets, an
+  authenticated socket with no queue, room or match is closed after two
+  minutes, a socket that misses two 3-second heartbeats is terminated, and a
+  finished duel's socket is closed after its verdict. nginx is the
+  network-level backstop for unauthenticated handshakes, so cap connections
+  and handshake rate per address. The zones live in the `http` block and the
+  limits go inside the location above:
+
+  ```nginx
+  # http block, beside the other limit zones
+  limit_conn_zone $binary_remote_addr zone=arcade_live_conn:10m;
+  limit_req_zone  $binary_remote_addr zone=arcade_live_req:10m rate=10r/s;
+
+  # inside location /api/arcade/live
+  limit_conn arcade_live_conn 8;
+  limit_req  zone=arcade_live_req burst=20 nodelay;
+  ```
+
+  The upgrade request counts once against `limit_req`; the connection stays
+  open after that. Sizing is per host: eight concurrent sockets per address
+  suits a campus NAT, and 10 handshakes a second with a short burst does not
+  interfere with two students duelling from the same network.
 
 - The unit runs as `qik-uptime` with `ProtectHome=true`, `ProtectSystem=strict`,
   an empty capability set, `NoNewPrivileges` and a state directory it owns.

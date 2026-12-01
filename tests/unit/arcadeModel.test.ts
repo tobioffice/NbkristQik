@@ -47,7 +47,7 @@ describe("arcade runs", () => {
         telemetry: "{}",
         flagged: false,
         flagReason: null,
-        ranked: true,
+        runsPerDay: 3,
       }),
     ).toBe(true);
     expect(await getArcadeRun(id)).toMatchObject({
@@ -84,7 +84,7 @@ describe("arcade runs", () => {
       telemetry: "{}",
       flagged: false,
       flagReason: null,
-      ranked: true,
+      runsPerDay: 3,
     };
     expect(await finishArcadeRun(input)).toBe(true);
     expect(await finishArcadeRun({ ...input, score: 9_999 })).toBe(false);
@@ -108,11 +108,14 @@ const runOnDay = async (input: {
     startedAt: `${input.dayKey}T10:00:00.000Z`,
   });
 
+/**
+ * Finish one run. The model counts the day's done runs itself: the first three
+ * of a day rank, a later one is stored unranked, with no caller input.
+ */
 const finishRun = async (
   id: number,
   score: number,
   cuts = 1,
-  ranked = true,
 ): Promise<void> => {
   await finishArcadeRun({
     id,
@@ -123,7 +126,7 @@ const finishRun = async (
     telemetry: "{}",
     flagged: false,
     flagReason: null,
-    ranked,
+    runsPerDay: 3,
   });
 };
 
@@ -161,7 +164,7 @@ describe("arcade board", () => {
       telemetry: "{}",
       flagged: true,
       flagReason: "cut_rate",
-      ranked: true,
+      runsPerDay: 3,
     });
 
     expect(await getArcadeBoard({ dayKey: "2026-12-02", limit: 10 })).toEqual([
@@ -175,26 +178,20 @@ describe("arcade board", () => {
   });
 
   it("keeps an unranked fourth run off the board and out of the rank", async () => {
-    const first = await runOnDay({
-      userId: 12,
-      rollNo: "23KB1A0603",
-      dayKey: "2026-12-03",
-    });
-    await finishRun(first, 800);
+    const dayKey = "2026-12-03";
+    const ids: number[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      ids.push(await runOnDay({ userId: 12, rollNo: "23KB1A0603", dayKey }));
+    }
+    for (const [index, id] of ids.entries()) {
+      await finishRun(id, index < 3 ? 800 : 9_999, index < 3 ? 1 : 9);
+    }
 
-    const fourth = await runOnDay({
-      userId: 12,
-      rollNo: "23KB1A0603",
-      dayKey: "2026-12-03",
-    });
-    await finishRun(fourth, 9_999, 9, false);
-
-    expect(await getArcadeRun(first)).toMatchObject({ ranked: true });
-    expect(await getArcadeRun(fourth)).toMatchObject({ ranked: false });
-    expect(await getArcadeBoard({ dayKey: "2026-12-03", limit: 10 })).toEqual([
+    expect(await getArcadeRun(ids[3])).toMatchObject({ ranked: false });
+    expect(await getArcadeBoard({ dayKey, limit: 10 })).toEqual([
       { userId: 12, name: "23KB1A0603", score: 800, cuts: 1 },
     ]);
-    expect(await getArcadeRank({ dayKey: "2026-12-03", userId: 12 })).toEqual({
+    expect(await getArcadeRank({ dayKey, userId: 12 })).toEqual({
       rank: 1,
       players: 1,
     });
@@ -218,6 +215,23 @@ describe("arcade board", () => {
     expect(await countDoneRuns({ userId: 13, dayKey: "2026-12-04" })).toBe(3);
     expect(await getArcadeBoard({ dayKey: "2026-12-04", limit: 10 })).toEqual([
       { userId: 13, name: "23KB1A0604", score: 300, cuts: 1 },
+    ]);
+  });
+
+  it("decides the ranked cap inside the guarded close", async () => {
+    // Four runs of one day closed with no caller-supplied ranking: the close's
+    // own count has to rank exactly the first three.
+    const dayKey = "2026-12-05";
+    const ids: number[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      ids.push(await runOnDay({ userId: 14, rollNo: "23KB1A0605", dayKey }));
+    }
+    await Promise.all(ids.map((id, index) => finishRun(id, (index + 1) * 100)));
+
+    const rows = await Promise.all(ids.map((id) => getArcadeRun(id)));
+    expect(rows.map((row) => row?.ranked)).toEqual([true, true, true, false]);
+    expect(await getArcadeBoard({ dayKey, limit: 10 })).toEqual([
+      { userId: 14, name: "23KB1A0605", score: 300, cuts: 1 },
     ]);
   });
 });

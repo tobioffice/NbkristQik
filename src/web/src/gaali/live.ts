@@ -6,6 +6,8 @@ import {
 } from "../api";
 import { fetchWithTimeout, readJson } from "../http";
 import {
+  CLOSE_IDLE_TIMEOUT,
+  CLOSE_TOO_MANY_CONNECTIONS,
   CLOSE_UNAUTHENTICATED,
   type ClientFrame,
   type DuelSideSnapshot,
@@ -57,6 +59,19 @@ const HOST_RETRY_MS = 1_500;
 const HOST_RETRIES = 3;
 
 /**
+ * How long a friend waits before retrying a join that found no host yet.
+ *
+ * The owner mints the room, then navigates and hosts it. A friend tapping the
+ * shared link inside that window reaches a room whose owner has not connected
+ * yet and is told there is no host; one retry after a moment usually finds the
+ * waiting room instead of sending the friend to the solo evening.
+ */
+const JOIN_RETRY_MS = 1_500;
+
+/** How many times a hostless join is retried before the room is called closed. */
+const JOIN_RETRIES = 1;
+
+/**
  * How long the queue may go unanswered before the screen says so.
  *
  * Entering the queue is answered at once. A socket whose account is already in
@@ -77,8 +92,15 @@ export interface MintedDuelRoom {
 export type DuelSession =
   | { kind: "queue" }
   | { kind: "waiting"; code: string; expiresAt: number }
-  | { kind: "live"; opponent: string }
+  | {
+      kind: "live";
+      opponent: string;
+      /** The weather seed both players' skies share, from `matched`. */
+      seed: number;
+    }
   | { kind: "no-host"; code: string | null; note: string | null }
+  /** The socket dropped mid-duel: the player forfeited the match. */
+  | { kind: "lost" }
   | { kind: "needs-telegram" };
 
 /** One side of the sky, as the renderer interpolates it. */
@@ -258,9 +280,11 @@ export const connectDuel = (input: ConnectDuelInput): DuelConnection => {
   let settled = false;
   /** The host probe already fell through to the friend's join. */
   let joined = false;
+  let joinTries = 0;
   let hostTries = 0;
   let session: DuelSession | null = null;
   let hostTimer: ReturnType<typeof setTimeout> | null = null;
+  let joinTimer: ReturnType<typeof setTimeout> | null = null;
   let queueTimer: ReturnType<typeof setTimeout> | null = null;
   let inputTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingTarget: { x: number; y: number } | null = null;
@@ -270,6 +294,13 @@ export const connectDuel = (input: ConnectDuelInput): DuelConnection => {
     if (hostTimer !== null) {
       clearTimeout(hostTimer);
       hostTimer = null;
+    }
+  };
+
+  const clearJoinTimer = (): void => {
+    if (joinTimer !== null) {
+      clearTimeout(joinTimer);
+      joinTimer = null;
     }
   };
 
@@ -369,6 +400,7 @@ export const connectDuel = (input: ConnectDuelInput): DuelConnection => {
     }
     disposed = true;
     clearHostTimer();
+    clearJoinTimer();
     clearQueueTimer();
     clearInputTimer();
     socket.close();
@@ -399,8 +431,13 @@ export const connectDuel = (input: ConnectDuelInput): DuelConnection => {
         return;
       case "matched":
         clearHostTimer();
+        clearJoinTimer();
         clearQueueTimer();
-        report({ kind: "live", opponent: frame.opponent.name });
+        report({
+          kind: "live",
+          opponent: frame.opponent.name,
+          seed: frame.seed,
+        });
         return;
       case "waiting":
         clearHostTimer();
@@ -414,13 +451,28 @@ export const connectDuel = (input: ConnectDuelInput): DuelConnection => {
       case "no-host": {
         // A room minted for another account refuses the host claim; the
         // friend is let in by the one join that follows.
-        if (roomCode !== null && !joined && frame.code === roomCode) {
-          joined = true;
-          clearHostTimer();
-          send({ t: "join", code: roomCode });
-          return;
+        if (roomCode !== null && frame.code === roomCode) {
+          if (!joined) {
+            joined = true;
+            clearHostTimer();
+            send({ t: "join", code: roomCode });
+            return;
+          }
+          // The owner may still be navigating to their own waiting room: give
+          // the room one more moment before calling it closed.
+          if (joinTries < JOIN_RETRIES) {
+            joinTries += 1;
+            clearJoinTimer();
+            joinTimer = setTimeout(() => {
+              joinTimer = null;
+              if (disposed) return;
+              send({ t: "join", code: roomCode });
+            }, JOIN_RETRY_MS);
+            return;
+          }
         }
         clearQueueTimer();
+        clearJoinTimer();
         report({ kind: "no-host", code: frame.code, note: null });
         return;
       }
@@ -430,6 +482,7 @@ export const connectDuel = (input: ConnectDuelInput): DuelConnection => {
       case "end":
         settled = true;
         clearHostTimer();
+        clearJoinTimer();
         clearQueueTimer();
         clearInputTimer();
         if (!disposed) input.onEnd(frame);
@@ -444,6 +497,7 @@ export const connectDuel = (input: ConnectDuelInput): DuelConnection => {
 
   socket.onclose = (event) => {
     clearHostTimer();
+    clearJoinTimer();
     clearQueueTimer();
     clearInputTimer();
     if (disposed || settled) return;
@@ -453,12 +507,32 @@ export const connectDuel = (input: ConnectDuelInput): DuelConnection => {
       input.onState({ kind: "needs-telegram" });
       return;
     }
+    if (event.code === CLOSE_TOO_MANY_CONNECTIONS) {
+      input.onState({
+        kind: "no-host",
+        code: roomCode,
+        note: "This duel is already open in another tab.",
+      });
+      return;
+    }
+    if (event.code === CLOSE_IDLE_TIMEOUT) {
+      input.onState({
+        kind: "no-host",
+        code: roomCode,
+        note: "The duel connection timed out.",
+      });
+      return;
+    }
+    // A live match that loses its socket is a forfeit, not an empty queue: the
+    // player must see the result, not a silent "nobody to play with" card.
+    if (session?.kind === "live") {
+      input.onState({ kind: "lost" });
+      return;
+    }
     const note =
-      session?.kind === "live"
-        ? "The duel lost its connection."
-        : session?.kind === "waiting"
-          ? "The room lost its connection."
-          : "The duel couldn't connect.";
+      session?.kind === "waiting"
+        ? "The room lost its connection."
+        : "The duel couldn't connect.";
     input.onState({ kind: "no-host", code: roomCode, note });
   };
 

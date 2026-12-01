@@ -5,7 +5,13 @@ import type { GaaliCutEvent } from "../src/api";
 import type { SkyState } from "../../games/gaalipatam/physics.js";
 import { TUNING } from "../../games/gaalipatam/tuning.js";
 import { sceneStringPhases, type SkyScene } from "../src/gaali/draw";
-import { GaaliView, resizeSky, stringPhases } from "../src/views/Gaali";
+import {
+  canSpawnReplacement,
+  GaaliView,
+  resizeSky,
+  RIVAL_RETURN_MS,
+  stringPhases,
+} from "../src/views/Gaali";
 
 /**
  * The Gaali screen's markup, server-rendered.
@@ -100,6 +106,18 @@ describe("GaaliView", () => {
     expect(retry).not.toContain("Open profile");
   });
 
+  it("does not print a place for a flagged run", () => {
+    // The flagged run is off the board; the rank read belonged to another run.
+    const html = render({
+      kind: "done",
+      result: { ...done, flagged: true, rank: 4 },
+    });
+    expect(html).toContain("Flagged for review");
+    expect(html).toContain("Not on the board");
+    expect(html).not.toContain("#4 of 61");
+    expect(html).not.toContain("best three evenings");
+  });
+
   it("does not print a place for an unranked run", () => {
     const html = render({
       kind: "done",
@@ -165,5 +183,29 @@ describe("resizeSky", () => {
     expect(sky.target.y).toBeLessThanOrEqual(560 * TUNING.bounds.floorRatio);
     // The flight is re-fitted, not reset: a resize never loses the run.
     expect(sky.kite.vx).toBe(240);
+  });
+});
+
+describe("the rival pacing", () => {
+  it("fills the sky up to rivalsMax but never past it", () => {
+    expect(canSpawnReplacement(TUNING.rivalsStart)).toBe(true);
+    expect(canSpawnReplacement(TUNING.rivalsMax - 1)).toBe(true);
+    expect(canSpawnReplacement(TUNING.rivalsMax)).toBe(false);
+  });
+
+  it("keeps three perfect lines under the server's cut-rate flag", () => {
+    // Two lines at the start, the third on the first snap; each pays a cut
+    // plus the replacement wait per cycle. Even cutting at the engine's
+    // physical minimum, the round must stay under the server's cut_rate bound
+    // (one cut per 1 600 ms over the minute).
+    const cutMs = 550;
+    const cycle = RIVAL_RETURN_MS + cutMs;
+    const cutsFrom = (startMs: number): number =>
+      Math.floor((TUNING.roundMs - startMs) / cycle) + 1;
+    const total = [0, cutMs, cutMs + RIVAL_RETURN_MS].reduce(
+      (sum, startMs) => sum + cutsFrom(startMs),
+      0,
+    );
+    expect(total).toBeLessThanOrEqual(Math.floor(TUNING.roundMs / 1_600));
   });
 });

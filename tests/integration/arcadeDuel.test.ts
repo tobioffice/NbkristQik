@@ -13,7 +13,11 @@ import {
   createChallengeRoom,
   getChallengeRoom,
 } from "../../src/games/gaalipatam/rooms.js";
-import { DUEL_WORLD } from "../../src/games/gaalipatam/protocol.js";
+import {
+  CLOSE_IDLE_TIMEOUT,
+  CLOSE_TOO_MANY_CONNECTIONS,
+  DUEL_WORLD,
+} from "../../src/games/gaalipatam/protocol.js";
 import { TUNING } from "../../src/games/gaalipatam/tuning.js";
 
 /**
@@ -60,6 +64,18 @@ const send = (client: TestSocket, frame: Record<string, unknown>): void => {
 
 const closeCode = (socket: WebSocket): Promise<number> =>
   new Promise((resolve) => socket.once("close", (code) => resolve(code)));
+
+/** Wait until a socket is closed, whether or not the close event was caught. */
+const waitClosed = async (
+  socket: WebSocket,
+  timeoutMs = 3_000,
+): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
+  while (socket.readyState !== WebSocket.CLOSED) {
+    if (Date.now() > deadline) throw new Error("socket never closed");
+    await delay(10);
+  }
+};
 
 /** Open one socket and buffer its frames until a test asks for them. */
 const connect = async (address = socketUrl): Promise<TestSocket> => {
@@ -220,7 +236,9 @@ beforeAll(async () => {
   await upsertRegistration("8", "23KB1A0702", "Meera");
 
   server = createServer(app);
-  attachArcadeLive(server);
+  // The production defaults are 3 s heartbeats and a 2-minute idle window;
+  // the suite shrinks both so the bounds are observable in test time.
+  attachArcadeLive(server, { heartbeatMs: 150, idleTimeoutMs: 2_000 });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
   const address = server.address() as AddressInfo;
@@ -353,6 +371,11 @@ describe("the duel socket", () => {
       );
       expect(row.winner_id).toBe(winner);
       expect(row.mode).toBe("queue");
+
+      // The verdict is the last frame: the server closes the finished duel's
+      // socket instead of leaving it open.
+      await waitClosed(first.socket);
+      await waitClosed(second.socket);
     },
   );
 
@@ -652,6 +675,58 @@ describe("challenge rooms", () => {
       );
       expect(row.mode).toBe("link");
       expect(row.code).toBe(room.code);
+    },
+  );
+});
+
+describe("connection bounds", () => {
+  it(
+    "closes an authenticated socket that stays idle",
+    { timeout: 10_000 },
+    async () => {
+      const idle = await signIn(40);
+      const closed = closeCode(idle.socket);
+      expect(await closed).toBe(CLOSE_IDLE_TIMEOUT);
+    },
+  );
+
+  it("caps concurrent sockets per account", { timeout: 10_000 }, async () => {
+    const held = [
+      await signIn(41),
+      await signIn(41),
+      await signIn(41),
+      await signIn(41),
+    ];
+
+    const extra = await connect();
+    const extraClosed = closeCode(extra.socket);
+    send(extra, { t: "hello", userId: 41 });
+    expect(await extraClosed).toBe(CLOSE_TOO_MANY_CONNECTIONS);
+
+    // A closed socket frees its slot for a new connection.
+    const firstClosed = closeCode(held[0].socket);
+    held[0].socket.close();
+    await firstClosed;
+    // The client's close event can run ahead of the server's cleanup; give the
+    // server a moment to release the account's slot. `signIn` reads the new
+    // socket's `ready`, which is the assertion.
+    await delay(300);
+    await signIn(41);
+  });
+
+  it(
+    "terminates a socket that stops answering pings",
+    { timeout: 10_000 },
+    async () => {
+      const client = await signIn(42);
+      // A paused client processes no frames, so it answers no ping. The server
+      // must terminate the half-open connection: when the client resumes, it
+      // reads a close, not another heartbeat.
+      const closed = closeCode(client.socket);
+      client.socket.pause();
+      await delay(900);
+      client.socket.resume();
+      expect(await closed).toBe(1006);
     },
   );
 });
