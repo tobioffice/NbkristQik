@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="100%" role="img" aria-labelledby="chart-title chart-desc" style="display:block;width:100%;height:auto;max-width:960px">
   <title id="chart-title">NbkristQik usage</title>
-  <desc id="chart-desc">Line chart of registered users, daily active, weekly active and monthly active across 30 daily snapshots from 19 Oct 2026 to 17 Nov 2026. Daily snapshots at 23:30 IST; aggregates only.</desc>
+  <desc id="chart-desc">Line chart of registered users, daily active, weekly active and monthly active across 31 daily snapshots from 19 Oct 2026 to 2 Dec 2026. Daily snapshots at 23:30 IST; aggregates only.</desc>
   <style>
     text {
       font-family: "Figtree", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -62,15 +62,15 @@
       <text x="68" y="136" text-anchor="end" class="axis">4,000</text>
   </g>
   <g>
-      <path class="series" data-series="registered_users" d="M80 228.7 L109 224.1 L137.9 219.8 L166.9 216.2 L195.9 213.3 L224.8 210.3 L253.8 205.6 L282.8 193 L311.7 186.7 L340.7 183 L369.7 180.1 L398.6 177.9 L427.6 176.5 L456.6 175.7 L485.5 175.1 L514.5 174.4 L543.4 174 L572.4 173.6 L601.4 173 L630.3 172.9 L659.3 172.4 L688.3 169.8 L717.2 167.7 L746.2 166.3 L775.2 164.8 L804.1 162.8 L833.1 161.4 L862.1 160.2 L891 159.2 L920 158.6" stroke="#ffffff" stroke-width="2.6" />
-      <path class="series" data-series="dau" d="M80 325.2 L109 332 L137.9 332 L166.9 338.2 L195.9 338.9 L224.8 334.4 L253.8 327.7 L282.8 256.3 L311.7 248.2 L340.7 252.6 L369.7 248.9 L398.6 255.1 L427.6 260.1 L456.6 308.1 L485.5 319.7 L514.5 327.9 L543.4 339.4 L572.4 346.2 L601.4 333.4 L630.3 344.6 L659.3 333.2 L688.3 259.3 L717.2 255.7 L746.2 254.3 L775.2 258.1 L804.1 253.8 L833.1 268.6 L862.1 300.2 L891 288.4 L920 295.5" stroke="#4cb2ff" stroke-width="2" />
-      <path class="series" data-series="wau" d="M80 228.7 L109 224.1 L137.9 219.8 L166.9 217.4 L195.9 239.9 L224.8 245.4 L253.8 242.3 L282.8 215.7 L311.7 203.1 L340.7 197.6 L369.7 193.2 L398.6 190.3 L427.6 188.4 L456.6 187.7 L485.5 189.9 L514.5 193.1 L543.4 198.5 L572.4 206.8 L601.4 218.4 L630.3 246.2 L659.3 252.8 L688.3 223.4 L717.2 209.6 L746.2 201.3 L775.2 195 L804.1 191.1 L833.1 187.1 L862.1 185.2 L891 188 L920 190.9" stroke="#7ed176" stroke-width="2" />
-      <path class="series" data-series="mau" d="M80 228.7 L109 224.1 L137.9 219.8 L166.9 216.2 L195.9 213.3 L224.8 210.3 L253.8 205.6 L282.8 193 L311.7 186.7 L340.7 183 L369.7 180.1 L398.6 177.9 L427.6 176.5 L456.6 175.7 L485.5 175.1 L514.5 174.4 L543.4 174 L572.4 173.6 L601.4 173 L630.3 172.9 L659.3 172.4 L688.3 169.8 L717.2 167.7 L746.2 166.3 L775.2 164.8 L804.1 162.8 L833.1 161.4 L862.1 162.3 L891 161.7 L920 161.4" stroke="#8794a1" stroke-width="1.6" stroke-dasharray="5 3" />
+      <path class="series" data-series="registered_users" d="M80 228.7 L108 224.1 L136 219.8 L164 216.2 L192 213.3 L220 210.3 L248 205.6 L276 193 L304 186.7 L332 183 L360 180.1 L388 177.9 L416 176.5 L444 175.7 L472 175.1 L500 174.4 L528 174 L556 173.6 L584 173 L612 172.9 L640 172.4 L668 169.8 L696 167.7 L724 166.3 L752 164.8 L780 162.8 L808 161.4 L836 160.2 L864 159.2 L892 158.6 L920 144.4" stroke="#ffffff" stroke-width="2.6" />
+      <path class="series" data-series="dau" d="M80 325.2 L108 332 L136 332 L164 338.2 L192 338.9 L220 334.4 L248 327.7 L276 256.3 L304 248.2 L332 252.6 L360 248.9 L388 255.1 L416 260.1 L444 308.1 L472 319.7 L500 327.9 L528 339.4 L556 346.2 L584 333.4 L612 344.6 L640 333.2 L668 259.3 L696 255.7 L724 254.3 L752 258.1 L780 253.8 L808 268.6 L836 300.2 L864 288.4 L892 295.5 L920 294.3" stroke="#4cb2ff" stroke-width="2" />
+      <path class="series" data-series="wau" d="M80 228.7 L108 224.1 L136 219.8 L164 217.4 L192 239.9 L220 245.4 L248 242.3 L276 215.7 L304 203.1 L332 197.6 L360 193.2 L388 190.3 L416 188.4 L444 187.7 L472 189.9 L500 193.1 L528 198.5 L556 206.8 L584 218.4 L612 246.2 L640 252.8 L668 223.4 L696 209.6 L724 201.3 L752 195 L780 191.1 L808 187.1 L836 185.2 L864 188 L892 190.9 L920 192" stroke="#7ed176" stroke-width="2" />
+      <path class="series" data-series="mau" d="M80 228.7 L108 224.1 L136 219.8 L164 216.2 L192 213.3 L220 210.3 L248 205.6 L276 193 L304 186.7 L332 183 L360 180.1 L388 177.9 L416 176.5 L444 175.7 L472 175.1 L500 174.4 L528 174 L556 173.6 L584 173 L612 172.9 L640 172.4 L668 169.8 L696 167.7 L724 166.3 L752 164.8 L780 162.8 L808 161.4 L836 162.3 L864 161.7 L892 161.4 L920 154.3" stroke="#8794a1" stroke-width="1.6" stroke-dasharray="5 3" />
       
   </g>
   <g>
       <text x="80" y="384" text-anchor="start" class="axis">19 Oct 2026</text>
-      <text x="514.5" y="384" text-anchor="middle" class="axis">3 Nov 2026</text>
-      <text x="920" y="384" text-anchor="end" class="axis">17 Nov 2026</text>
+      <text x="500" y="384" text-anchor="middle" class="axis">3 Nov 2026</text>
+      <text x="920" y="384" text-anchor="end" class="axis">2 Dec 2026</text>
   </g>
 </svg>
