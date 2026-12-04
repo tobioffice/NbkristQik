@@ -217,6 +217,33 @@ export const invalidateChatSummary = (chatId: number): void => {
   chatCache.delete(chatId);
 };
 
+/**
+ * The channel linked to a group, or null when it has none.
+ *
+ * A message sent on behalf of that channel is an admin speaking in the group,
+ * so the reply commands accept it. Cached for five minutes: a group is rarely
+ * relinked and the commands are rare next to ordinary messages.
+ */
+const LINKED_CHAT_TTL_MS = 5 * 60_000;
+const linkedChatCache = new Map<number, { id: number | null; at: number }>();
+
+export const getLinkedChatId = async (
+  chatId: number,
+): Promise<number | null> => {
+  const hit = linkedChatCache.get(chatId);
+  if (hit && Date.now() - hit.at < LINKED_CHAT_TTL_MS) return hit.id;
+
+  try {
+    const chat = await bot.api.getChat({ chat_id: chatId });
+    const id = chat.linked_chat_id ?? null;
+    linkedChatCache.set(chatId, { id, at: Date.now() });
+    return id;
+  } catch (e) {
+    logger.warn(`[moderation] getChat ${chatId} failed:`, telegramErrorText(e));
+    return null;
+  }
+};
+
 /** Deletes one message, swallowing the expected "already gone" failures. */
 export const deleteMessageQuietly = async (
   chatId: number,

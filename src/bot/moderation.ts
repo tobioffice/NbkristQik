@@ -30,6 +30,7 @@ import { getModerationSettings } from "../services/moderation/settings.js";
 import {
   botUserId,
   deleteMessageQuietly,
+  getLinkedChatId,
   isChatAdmin,
   telegramErrorText,
 } from "../services/moderation/telegram.js";
@@ -126,8 +127,10 @@ const runReplyCommand = async (
   command: ModerationCommand,
 ): Promise<void> => {
   const chatId = message.chat.id;
-  const actor = message.from;
-  if (!actor) return;
+  // A message posted as the group or its linked channel carries a bot in
+  // `from`; the chat identity is the actor the admin sees.
+  const actorId = message.sender_chat?.id ?? message.from?.id;
+  if (actorId == null) return;
 
   const replied = message.reply_to_message;
   const target = replied?.from;
@@ -147,7 +150,7 @@ const runReplyCommand = async (
     );
     return;
   }
-  if (target.id === actor.id) {
+  if (target.id === actorId || replied?.sender_chat?.id === actorId) {
     await sendAndSweep(chatId, "That's your own message.", message.message_id);
     return;
   }
@@ -362,16 +365,36 @@ const handleMessage = async (message: Message): Promise<boolean> => {
   if (!isRegulatedChat(chatId)) return false;
 
   const from = message.from;
-  if (!from || from.is_bot) return false;
+  const senderChatId = message.sender_chat?.id ?? null;
+  if (senderChatId == null && (!from || from.is_bot)) return false;
 
   const command = parseModerationCommand(textOf(message));
   if (command) {
-    if (await mayModerate(chatId, from.id)) {
+    // Telegram lets a group's admins post on behalf of the group or the
+    // channel linked to it; those messages carry a bot in `from`, so the chat
+    // identity is what says the person behind it can moderate.
+    const speaksForChat =
+      senderChatId != null &&
+      (senderChatId === chatId ||
+        senderChatId === (await getLinkedChatId(chatId)));
+    const allowed =
+      speaksForChat ||
+      (from != null && !from.is_bot && (await mayModerate(chatId, from.id)));
+    if (allowed) {
+      if (speaksForChat) {
+        logger.info(
+          `[moderation] ${command.name} from the group/channel ${chatId}`,
+        );
+      }
       await runReplyCommand(message, command);
     }
     // A student typing /ban gets no reply; the room already has admins.
     return true;
   }
+
+  // Only a person can be moderated; a post made as the group or channel has
+  // no member behind it to mute.
+  if (!from || from.is_bot) return false;
 
   // Remember the id before anything can act on the message, so /purge can
   // clear this user's history later.

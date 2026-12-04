@@ -22,6 +22,7 @@ const {
   deleteMessagesQuietly,
   friendlyTelegramError,
   getChatSummary,
+  getLinkedChatId,
   invalidateChatAdmin,
   invalidateChatSummary,
   isChatAdmin,
@@ -112,6 +113,35 @@ describe("moderation Telegram helpers", () => {
       canDelete: false,
       canRestrict: true,
     });
+  });
+
+  it("reads the group's linked channel and caches it", async () => {
+    h.api.getChat.mockResolvedValueOnce({
+      id: -100130,
+      type: "supergroup",
+      linked_chat_id: -100131,
+    });
+
+    await expect(getLinkedChatId(-100130)).resolves.toBe(-100131);
+    await expect(getLinkedChatId(-100130)).resolves.toBe(-100131);
+    expect(h.api.getChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers null when the group has no linked channel", async () => {
+    h.api.getChat.mockResolvedValueOnce({ id: -100132, type: "supergroup" });
+    await expect(getLinkedChatId(-100132)).resolves.toBeNull();
+  });
+
+  it("answers null on a failed lookup and tries again later", async () => {
+    h.api.getChat.mockRejectedValueOnce(new Error("network down"));
+    await expect(getLinkedChatId(-100133)).resolves.toBeNull();
+
+    h.api.getChat.mockResolvedValueOnce({
+      id: -100133,
+      type: "supergroup",
+      linked_chat_id: -100134,
+    });
+    await expect(getLinkedChatId(-100133)).resolves.toBe(-100134);
   });
 
   it("deletes a message quietly and reports whether it went", async () => {

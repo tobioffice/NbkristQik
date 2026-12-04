@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const CHAT = -100555;
+const LINKED = -100777;
 const OWNER = 123;
 
 const h = vi.hoisted(() => ({
@@ -18,6 +19,7 @@ const h = vi.hoisted(() => ({
   isChatAdmin: vi.fn(),
   botUserId: vi.fn(),
   deleteMessageQuietly: vi.fn(),
+  getLinkedChatId: vi.fn(),
   logChatMessage: vi.fn(),
   removeChatMessage: vi.fn(),
   getModeratedUser: vi.fn(),
@@ -79,6 +81,7 @@ vi.mock("../../src/services/moderation/settings.js", () => ({
 vi.mock("../../src/services/moderation/telegram.js", () => ({
   botUserId: h.botUserId,
   deleteMessageQuietly: h.deleteMessageQuietly,
+  getLinkedChatId: h.getLinkedChatId,
   isChatAdmin: h.isChatAdmin,
   telegramErrorText: (error: unknown) => String(error),
 }));
@@ -120,18 +123,24 @@ interface MessageOverrides {
     first_name?: string;
     username?: string;
     is_bot?: boolean;
-  };
+  } | null;
+  senderChat?: { id: number; type?: string; title?: string };
   replyTo?: {
     message_id: number;
     from?: { id: number; first_name?: string; username?: string };
+    sender_chat?: { id: number; type?: string };
   };
 }
 
 const message = (overrides: MessageOverrides = {}) => ({
   message_id: 50,
   chat: { id: overrides.chatId ?? CHAT, type: "supergroup" },
-  from: overrides.from ?? { id: 777, first_name: "Asha", is_bot: false },
+  from:
+    overrides.from === null
+      ? undefined
+      : (overrides.from ?? { id: 777, first_name: "Asha", is_bot: false }),
   text: overrides.text ?? "hello",
+  ...(overrides.senderChat ? { sender_chat: overrides.senderChat } : {}),
   ...(overrides.replyTo ? { reply_to_message: overrides.replyTo } : {}),
 });
 
@@ -160,6 +169,7 @@ beforeEach(() => {
   h.isChatAdmin.mockResolvedValue(false);
   h.botUserId.mockResolvedValue(999);
   h.deleteMessageQuietly.mockResolvedValue(true);
+  h.getLinkedChatId.mockResolvedValue(null);
   h.logChatMessage.mockResolvedValue(undefined);
   h.removeChatMessage.mockResolvedValue(undefined);
   h.getModeratedUser.mockResolvedValue(null);
@@ -356,6 +366,72 @@ describe("admin reply commands", () => {
     );
     expect(h.unbanUser).toHaveBeenCalled();
     expect(h.unmuteUser).toHaveBeenCalled();
+  });
+
+  it("accepts a reply command posted as the linked channel", async () => {
+    h.getLinkedChatId.mockResolvedValue(LINKED);
+
+    await messageHandler(
+      {
+        message: message({
+          text: "/kick",
+          from: { id: 136817688, first_name: "Channel", is_bot: true },
+          senderChat: { id: LINKED, type: "channel", title: "NBKRIST QIK" },
+          replyTo: { message_id: 49, from: { id: 777, first_name: "Asha" } },
+        }),
+      },
+      next(),
+    );
+
+    expect(h.kickUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: CHAT,
+        target: expect.objectContaining({ id: 777 }),
+      }),
+    );
+    expect(
+      (h.sendMessage.mock.calls[0]?.[0] as { text: string }).text,
+    ).toContain("Removed Asha");
+  });
+
+  it("accepts a reply command posted as the group itself", async () => {
+    await messageHandler(
+      {
+        message: message({
+          text: "/ban",
+          from: null,
+          senderChat: { id: CHAT, type: "supergroup", title: "QIK CHAT" },
+          replyTo: { message_id: 49, from: { id: 777, first_name: "Asha" } },
+        }),
+      },
+      next(),
+    );
+
+    expect(h.banUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chatId: CHAT,
+        target: expect.objectContaining({ id: 777 }),
+      }),
+    );
+  });
+
+  it("ignores a command posted as an unrelated channel", async () => {
+    h.getLinkedChatId.mockResolvedValue(LINKED);
+
+    await messageHandler(
+      {
+        message: message({
+          text: "/ban",
+          from: { id: 136817688, first_name: "Channel", is_bot: true },
+          senderChat: { id: -100999, type: "channel" },
+          replyTo: { message_id: 49, from: { id: 777 } },
+        }),
+      },
+      next(),
+    );
+
+    expect(h.banUser).not.toHaveBeenCalled();
+    expect(h.sendMessage).not.toHaveBeenCalled();
   });
 
   it("reports a Telegram refusal instead of throwing", async () => {
