@@ -47,8 +47,8 @@ Monitor (monitor-host) ──> /health, /internal/health, portal
   non-admin students; there is no daily check-in.
 - **Chat regulation:** `src/bot/moderation.ts` registers cooperative
   middleware before every other handler, so it observes all messages and then
-  hands the update on. In `MODERATION_CHAT_IDS` (the chit-chat group by
-  default) it records message ids for later removal, deletes messages that
+  hands the update on. In `MODERATION_CHAT_IDS` (the chit-chat and main groups
+  by default) it records message ids for later removal, deletes messages that
   match the blocked-word list and mutes the sender, and accepts `/ban`,
   `/mute`, `/kick`, `/purge`, `/unban` and `/unmute` as replies to a member's
   message from `ADMIN_ID` or a group admin. The policy lives in

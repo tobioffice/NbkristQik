@@ -45,9 +45,9 @@ import {
  *  - a message carrying a blocked word is removed and its sender muted.
  *
  * The layer is inert in every chat except MODERATION_CHAT_IDS (the chit-chat
- * group by default), and in those it stays quiet unless the admin set it up:
- * promote the bot to admin with delete and restrict rights, or Telegram will
- * refuse the restriction and the panel will say so.
+ * and main groups by default), and in those it stays quiet unless the admin
+ * set it up: promote the bot to admin with delete and restrict rights, or
+ * Telegram will refuse the restriction and the panel will say so.
  */
 
 const CONFIRMATION_TTL_MS = 25_000;

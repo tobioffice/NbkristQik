@@ -3,10 +3,12 @@ import {
   ENV,
   HOST,
   CORS_ORIGINS,
+  MODERATION_CHAT_IDS,
   TELEGRAM_BOT_TOKEN,
   UPTIME_INGEST_SECRET,
   allowDevIdentity,
 } from "../../src/config/environmentals.js";
+import { CHIT_CHAT_ID, PROTECTED_CHAT_ID } from "../../src/constants/index.js";
 
 describe("environment defaults", () => {
   it("runs the test suite outside production", () => {
@@ -23,6 +25,10 @@ describe("environment defaults", () => {
 
   it("keeps the monitor ingest secret", () => {
     expect(UPTIME_INGEST_SECRET).toBeTruthy();
+  });
+
+  it("watches the chit-chat and the main group by default", () => {
+    expect(MODERATION_CHAT_IDS).toEqual([CHIT_CHAT_ID, PROTECTED_CHAT_ID]);
   });
 
   it("opens the unsigned dev identity gate only in test or by explicit opt-in", () => {

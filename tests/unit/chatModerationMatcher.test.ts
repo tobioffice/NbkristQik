@@ -73,9 +73,35 @@ describe("blocked-word matcher", () => {
     expect(findKeywordHits("sex", compileKeywordList([]))).toEqual([]);
   });
 
+  it("does not read a lone letter as a word built from that letter", () => {
+    const repeated = compileKeywordList(["xxx"]);
+
+    expect(findKeywordHits("x", repeated)).toEqual([]);
+    expect(findKeywordHits("X", repeated)).toEqual([]);
+    expect(findKeywordHits("x = 5", repeated)).toEqual([]);
+    expect(findKeywordHits("xxx", repeated)).toEqual(["xxx"]);
+    expect(findKeywordHits("xxxx", repeated)).toEqual(["xxx"]);
+    expect(findKeywordHits("x x x", repeated)).toEqual(["xxx"]);
+  });
+
+  it("keeps a trailing plus so 18+ does not block a plain 18", () => {
+    const eighteenPlus = compileKeywordList(["18+"]);
+
+    expect(findKeywordHits("18", eighteenPlus)).toEqual([]);
+    expect(findKeywordHits("I am 18", eighteenPlus)).toEqual([]);
+    expect(findKeywordHits("18 students in the lab", eighteenPlus)).toEqual([]);
+    expect(findKeywordHits("18+", eighteenPlus)).toEqual(["18+"]);
+    expect(findKeywordHits("(18+)", eighteenPlus)).toEqual(["18+"]);
+  });
+
   it("normalises a token the way the compiled list does", () => {
     expect(normalizeToken("Fuuuuck")).toBe("fuck");
     expect(normalizeToken("s3x")).toBe("sex");
     expect(normalizeToken("asshole")).toBe("ashole");
+    // a one-letter run is a letter, not the repeated-word entry
+    expect(normalizeToken("x")).toBe("x");
+    expect(normalizeToken("xx")).toBe("xx");
+    expect(normalizeToken("xxx")).toBe("xxx");
+    expect(normalizeToken("xxxx")).toBe("xxx");
   });
 });

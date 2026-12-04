@@ -124,10 +124,11 @@ public status page for service health.
   (every attempt and question, with timing, answers and sorting), live activity
   feed, report threads, question-paper processing, chat regulation and 90-day
   health, behind a secret path and a password.
-- **Chat regulation** — in the chit-chat group the bot removes explicit or
-  18+ messages and mutes the sender. The blocked-word list, mute length and
-  switches live in the panel's Chat view, and replying to a member's message
-  with `/ban`, `/mute`, `/kick` or `/purge` removes their messages too.
+- **Chat regulation** — in the chit-chat and main groups the bot removes
+  explicit or 18+ messages and mutes the sender. The blocked-word list, mute
+  length and switches live in the panel's Chat view, and replying to a
+  member's message with `/ban`, `/mute`, `/kick` or `/purge` removes their
+  messages too.
 - **Uptime monitoring** — five-minute probes from a second host (monitor-host) for
   the API, database, Redis and college portal, with Telegram alerts on state
   changes and a replay spool for outages.
@@ -251,7 +252,7 @@ The full list, with defaults, lives in [`.env.example`](.env.example) and
 | `LOCAL_DB_URL`                                  | Embedded SQLite file; takes precedence over Turso                            |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN`       | Turso connection when `LOCAL_DB_URL` is unset                                |
 | `ADMIN_PANEL_PATH` / `ADMIN_PANEL_PASSWORD`     | Admin panel location and password; the panel is disabled unless both are set |
-| `MODERATION_CHAT_IDS`                           | Chats watched by the chat regulation layer; defaults to the chit-chat group    |
+| `MODERATION_CHAT_IDS`                           | Chats watched by the chat regulation layer; defaults to the chit-chat and main groups |
 | `UPTIME_INGEST_SECRET`                          | Shared secret for the external monitor's private `/internal/*` routes        |
 | `CORS_ORIGINS`                                  | Comma-separated allowlist for the API                                        |
 | `PORTAL_BASE_URL`                               | Optional portal override; plain HTTP by default                              |

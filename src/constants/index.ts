@@ -1,3 +1,5 @@
+// The main group students talk in: exempt from the channel-membership gate,
+// and one of the two chats the regulation layer watches by default.
 export const PROTECTED_CHAT_ID = -1002435023187;
 
 // Chit chat group: bot is silent, deletes roll numbers only (keeps chat for chatting)
