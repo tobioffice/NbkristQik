@@ -9,7 +9,7 @@ overrides:
   form-data@2.3.3: ^2.5.6
   form-data@4.0.2: ^4.0.6
   path-to-regexp@8.3.0: ^8.4.0
-  ws@8.18.3: ^8.21.0
+  ws@8.18.3: ^8.23.0
   qs@6.5.3: ^6.17.1
   qs@6.14.0: ^6.17.1
   qs@6.16.0: ^6.17.1
@@ -65,8 +65,8 @@ importers:
         specifier: ^5.8.2
         version: 5.8.2
       ws:
-        specifier: ^8.22.0
-        version: 8.22.0
+        specifier: ^8.23.0
+        version: 8.23.1
     devDependencies:
       '@eslint/js':
         specifier: ^9.39.5
@@ -1968,8 +1968,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.22.0:
-    resolution: {integrity: sha512-Ydggc987+RO0AnWtZ/7Wq9FtNvcrL1b/RO0ud9mWjUPgDrsAAwQSF51sm2hm1XofbU/4jkpGEsLFsZZxU+1DOg==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2211,7 +2211,7 @@ snapshots:
   '@libsql/isomorphic-ws@0.1.5':
     dependencies:
       '@types/ws': 8.18.1
-      ws: 8.22.0
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
@@ -3723,6 +3723,6 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.22.0: {}
+  ws@8.23.1: {}
 
   yocto-queue@0.1.0: {}
