@@ -629,7 +629,7 @@ checking the lock is read-only, and a successful login clears the counter.
 | `POST` | `{base}/api/moderation/keywords` | Add one blocked word or phrase |
 | `DELETE` | `{base}/api/moderation/keywords/:id` | Remove one blocked word |
 | `POST` | `{base}/api/moderation/check` | Dry-run a message against the word list (nothing is removed) |
-| `POST` | `{base}/api/moderation/users/:id/:action` | Ban, mute, kick, purge, unban or unmute one user in the regulated chat |
+| `POST` | `{base}/api/moderation/users/:id/:action` | Ban, mute, kick, purge, unban or unmute one user in a regulated chat |
 
 Day and hour groupings use IST (`+330 minutes`); storage stays UTC.
 

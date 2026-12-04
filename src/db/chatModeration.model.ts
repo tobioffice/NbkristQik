@@ -6,11 +6,11 @@ import { DEFAULT_BLOCKED_KEYWORDS } from "../constants/chatModeration.js";
  * muted or banned, the messages the bot has seen (so it can clear a user's
  * history when asked) and an audit trail of every action.
  *
- * The layer is one group per deployment by default (see
- * `MODERATION_CHAT_IDS`), but every row carries its chat id so a second group
- * is a config change, not a migration. The state here is the admin panel's
- * source of truth; Telegram is the source of the actual restriction, and the
- * two are reconciled by the next action.
+ * The layer watches the chit-chat and main groups by default (see
+ * `MODERATION_CHAT_IDS`); every row carries its chat id, so another group is a
+ * config change, not a migration. The state here is the admin panel's source
+ * of truth; Telegram is the source of the actual restriction, and the two are
+ * reconciled by the next action.
  */
 
 export type ModerationUserState = "muted" | "banned";
