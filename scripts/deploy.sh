@@ -117,6 +117,8 @@ ssh "$HOST" "set -e;
     if [ -d '$DIR/dist.old' ]; then mv '$DIR/dist.old' '$DIR/dist'; fi;
     exit 1;
   fi"
+ssh "$HOST" "mkdir -p '$DIR/patches'"
+rsync -az --delete patches/ "$HOST:$DIR/patches/"
 rsync -az package.json pnpm-lock.yaml pnpm-workspace.yaml "$HOST:$DIR/"
 # Ops scripts must exist on the host, not only in the git checkout: the cron
 # backup and the manual restore are part of the release contract.

@@ -343,8 +343,9 @@ hotfix; it prints a warning and continues.
 3. Sync the compiled `dist/` into `$DIR/dist.new/`, then swap it into `$DIR/dist`
    while moving the live build to `$DIR/dist.old`. A failed rsync never touches
    the live `dist/`.
-4. Sync the manifests, the ops scripts (`backup-db.sh`, `restore-db.sh`,
-   `import-turso-snapshot.mjs`), the native stamp to `$DIR/bin/pdfstamp`, then
+4. Sync the manifests, the workspace patches (`patches/`), the ops scripts
+   (`backup-db.sh`, `restore-db.sh`, `import-turso-snapshot.mjs`), the native
+   stamp to `$DIR/bin/pdfstamp`, then
    `src/status/` → `$DIR/public/status/`, `src/web/dist-library/` →
    `$DIR/public/library/` and `data/syllabus-catalog.json` → `$DIR/data/`.
 5. `pnpm install --prod --frozen-lockfile` (pnpm is installed into `~/.local`
