@@ -74,6 +74,11 @@ try {
     cpSync(source, path.join(tempRoot, file));
   }
 
+  const patches = path.join(repoRoot, "patches");
+  if (existsSync(patches)) {
+    cpSync(patches, path.join(tempRoot, "patches"), { recursive: true });
+  }
+
   const dist = path.join(repoRoot, "dist");
   if (!existsSync(dist)) {
     errors.push("dist/ is missing: run pnpm build first");
