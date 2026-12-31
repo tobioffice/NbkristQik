@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "node-telegram-bot-api";
 
 /**
- * The group prompt's timer.
+ * The group prompt is permanent.
  *
- * The "open it in the bot" prompt exists only to carry a student into the DM.
- * A tap clears it immediately; a prompt nobody taps is swept up after its
- * lifetime so the room does not keep the roll and the reply forever.
+ * The "open it in the bot" prompt carries a student into the DM, but the
+ * prompt and the roll message it answers stay in the room: no timer sweep and
+ * no delete when the deep link is opened.
  */
 
 const { sendMessage, deleteMessage } = vi.hoisted(() => ({
@@ -18,10 +18,8 @@ vi.mock("../../src/bot/bot.js", () => ({
   bot: { api: { sendMessage, deleteMessage } },
 }));
 
-const { sendPrivateCardLink, GROUP_PROMPT_LIFETIME_MS } =
+const { sendPrivateCardLink } =
   await import("../../src/bot/academics/groupLink.js");
-const { takeGroupPrompts } =
-  await import("../../src/bot/academics/groupPrompt.js");
 
 const groupMessage = (messageId = 7): Message =>
   ({
@@ -42,37 +40,34 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("a group prompt with no tap", () => {
-  it("is swept up with the roll message after its lifetime", async () => {
+describe("a group prompt", () => {
+  it("is sent as a reply with its deep link and never deleted later", async () => {
     await sendPrivateCardLink(groupMessage(7), "25KB1A05AR", "att");
 
-    expect(deleteMessage).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chat_id: -100200,
+        reply_parameters: { message_id: 7 },
+        reply_markup: {
+          inline_keyboard: [
+            [
+              {
+                text: "Open attendance",
+                url: "https://t.me/NbkristQik_bot?start=att_25KB1A05AR",
+                style: "primary",
+              },
+            ],
+          ],
+        },
+      }),
+    );
 
-    vi.advanceTimersByTime(GROUP_PROMPT_LIFETIME_MS);
-
-    expect(deleteMessage).toHaveBeenCalledWith({
-      chat_id: -100200,
-      message_id: 100,
-    });
-    expect(deleteMessage).toHaveBeenCalledWith({
-      chat_id: -100200,
-      message_id: 7,
-    });
-    // the bookkeeping is gone, so a late /start has nothing left to clear
-    expect(takeGroupPrompts(42, "25KB1A05AR")).toEqual([]);
-  });
-
-  it("leaves nothing for the timer once the deep link cleared it", async () => {
-    await sendPrivateCardLink(groupMessage(7), "25KB1A05AR", "att");
-
-    // the student tapped: /start takes the prompt before the timer fires
-    takeGroupPrompts(42, "25KB1A05AR");
-    vi.advanceTimersByTime(GROUP_PROMPT_LIFETIME_MS);
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000);
 
     expect(deleteMessage).not.toHaveBeenCalled();
   });
 
-  it("sweeps only its own prompt when a roll was sent twice", async () => {
+  it("keeps the messages when a roll was sent twice", async () => {
     sendMessage
       .mockResolvedValueOnce({ message_id: 100 })
       .mockResolvedValueOnce({ message_id: 101 });
@@ -80,24 +75,8 @@ describe("a group prompt with no tap", () => {
     await sendPrivateCardLink(groupMessage(7), "25KB1A05AR", "att");
     await sendPrivateCardLink(groupMessage(9), "25KB1A05AR", "att");
 
-    vi.advanceTimersByTime(GROUP_PROMPT_LIFETIME_MS);
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000);
 
-    expect(deleteMessage).toHaveBeenCalledTimes(4);
-    expect(deleteMessage).toHaveBeenCalledWith({
-      chat_id: -100200,
-      message_id: 100,
-    });
-    expect(deleteMessage).toHaveBeenCalledWith({
-      chat_id: -100200,
-      message_id: 7,
-    });
-    expect(deleteMessage).toHaveBeenCalledWith({
-      chat_id: -100200,
-      message_id: 101,
-    });
-    expect(deleteMessage).toHaveBeenCalledWith({
-      chat_id: -100200,
-      message_id: 9,
-    });
+    expect(deleteMessage).not.toHaveBeenCalled();
   });
 });

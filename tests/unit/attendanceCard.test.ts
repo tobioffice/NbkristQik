@@ -143,8 +143,6 @@ const { getVerificationState } =
   await import("../../src/services/verification/otp.js");
 const { LEADERBOARD_WEBAPP_URL, appDirectLink } =
   await import("../../src/constants/webapp.js");
-const { takeGroupPrompts } =
-  await import("../../src/bot/academics/groupPrompt.js");
 
 const rollHandler = firstHearsHandler<(ctx: unknown) => void>(hears);
 const callbackHandler = registeredEventHandler<(ctx: unknown) => Promise<void>>(
@@ -339,22 +337,8 @@ describe("attendance card", () => {
       expect(trackActivity).not.toHaveBeenCalled();
       expect(getStudentCached).not.toHaveBeenCalled();
       expect(upsertTgUser).not.toHaveBeenCalled();
-
-      // the prompt and the roll it replies to are parked so the private
-      // /start can clear both from the room
-      expect(takeGroupPrompts(203, "25KB1A05AR")).toEqual([
-        { chatId: 203, messageId: 1, sourceMessageId: 7 },
-      ]);
     },
   );
-
-  it("parks no prompt for a private lookup", async () => {
-    sendRoll(218);
-
-    await vi.waitFor(() => expect(editMessageText).toHaveBeenCalled());
-
-    expect(takeGroupPrompts(218, "25KB1A05AR")).toEqual([]);
-  });
 
   it("routes a Leaderboard tap to the app with a direct link in a group", async () => {
     await tap(210, "lb", 9, "group");

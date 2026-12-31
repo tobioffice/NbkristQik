@@ -162,26 +162,13 @@ const handleRollNumberMessage = async (msg: Message): Promise<void> => {
   });
 };
 
-// chit chat group: delete roll numbers, brief in-group notice that self-deletes
+// chit chat group: brief in-group notice; the roll message and notice stay
 const handleChitChatRoll = (msg: Message) => {
-  bot.api
-    .deleteMessage({ chat_id: msg.chat.id, message_id: msg.message_id })
-    .catch(() => {});
   bot.api
     .sendMessage({
       chat_id: msg.chat.id,
       text: `I can't check rolls in this group. Tap @${BOT_USERNAME} and send it there.`,
       disable_notification: true,
-    })
-    .then((notice: Message) => {
-      setTimeout(() => {
-        bot.api
-          .deleteMessage({
-            chat_id: msg.chat.id,
-            message_id: notice.message_id,
-          })
-          .catch(() => {});
-      }, 15000);
     })
     .catch(() => {});
 };

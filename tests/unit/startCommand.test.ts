@@ -58,9 +58,6 @@ vi.mock("../../src/middleware/security.js", async (importOriginal) => {
   return { ...actual, botSecurityHandler: vi.fn(async () => true) };
 });
 
-const { rememberGroupPrompt } =
-  await import("../../src/bot/academics/groupPrompt.js");
-
 await import("../../src/bot/commands/start.js");
 
 const start = registeredCommandHandler<
@@ -165,63 +162,19 @@ describe("/start att_<roll>", () => {
     expect(options.notice).toContain("read that O as 0");
   });
 
-  it("clears the group prompt and the roll message once the student is in the bot", async () => {
-    rememberGroupPrompt(42, "25KB1A05AR", {
-      chatId: -100200,
-      messageId: 77,
-      sourceMessageId: 76,
-    });
-
+  it("opens the card without deleting the group prompt or the roll message", async () => {
     await invoke("/start att_25KB1A05AR");
 
-    await vi.waitFor(() =>
-      expect(deleteMessage).toHaveBeenCalledWith({
-        chat_id: -100200,
-        message_id: 77,
-      }),
-    );
-    expect(deleteMessage).toHaveBeenCalledWith({
-      chat_id: -100200,
-      message_id: 76,
-    });
-    // the room is clean, the lookup still happens
     expect(sendAttendanceOrMidMarks).toHaveBeenCalledTimes(1);
+    expect(deleteMessage).not.toHaveBeenCalled();
   });
 
-  it("clears the prompt only once when the link is opened twice", async () => {
-    rememberGroupPrompt(42, "25KB1A05AR", {
-      chatId: -100201,
-      messageId: 78,
-      sourceMessageId: 77,
-    });
-
+  it("leaves the group messages in place when the link is opened twice", async () => {
     await invoke("/start att_25KB1A05AR");
-    await vi.waitFor(() =>
-      expect(deleteMessage).toHaveBeenCalledWith({
-        chat_id: -100201,
-        message_id: 78,
-      }),
-    );
-
-    await invoke("/start att_25KB1A05AR");
-    expect(deleteMessage).toHaveBeenCalledTimes(2);
-  });
-
-  it("still answers when the prompt is already gone", async () => {
-    deleteMessage.mockRejectedValueOnce(
-      new Error("message to delete not found"),
-    );
-    rememberGroupPrompt(42, "25KB1A05AR", {
-      chatId: -100202,
-      messageId: 79,
-      sourceMessageId: 78,
-    });
-
     await invoke("/start att_25KB1A05AR");
 
-    await vi.waitFor(() => expect(deleteMessage).toHaveBeenCalledTimes(2));
-    expect(sendAttendanceOrMidMarks).toHaveBeenCalledTimes(1);
-    expect(sendMessage).not.toHaveBeenCalled();
+    expect(sendAttendanceOrMidMarks).toHaveBeenCalledTimes(2);
+    expect(deleteMessage).not.toHaveBeenCalled();
   });
 
   it("falls through to the welcome for a malformed roll", async () => {

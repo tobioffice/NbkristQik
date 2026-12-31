@@ -9,8 +9,6 @@ import {
   sendAttendanceOrMidMarks,
   sendBunkPlan,
 } from "../academics/studentActions.js";
-import { takeGroupPrompts } from "../academics/groupPrompt.js";
-import { clearGroupPrompt } from "../academics/groupLink.js";
 import { isAuthorizedUser, rememberStudent } from "../authorization.js";
 import {
   botSecurityHandler,
@@ -44,22 +42,6 @@ const sendWelcome = async (msg: Message): Promise<void> => {
 };
 
 /**
- * The group exchange that led here is spent: the student is in the bot now.
- * The bot's prompt goes away, and so does the roll message it replied to;
- * otherwise the room fills with roll numbers whose prompts have already been
- * cleared, which reads like the bot never answered.
- *
- * Deleting a member's message needs the bot to be an admin with delete
- * rights, so a refusal is expected noise. Deliberately not awaited: a slow
- * delete must never hold the card back.
- */
-const clearGroupPrompts = (userId: number, rollNumber: string): void => {
-  for (const prompt of takeGroupPrompts(userId, rollNumber)) {
-    clearGroupPrompt(prompt);
-  }
-};
-
-/**
  * `?start=att_<roll>`: the private half of the group's link.
  *
  * The group tap writes no lookup: this request is the lookup, so it carries
@@ -83,10 +65,6 @@ const answerDeepLinkRoll = async (
     await sendWelcome(msg);
     return;
   }
-
-  // the student acted on the group's button, so clean the room up first: the
-  // prompt should not linger whatever this lookup then answers
-  clearGroupPrompts(userId, rollNumber);
 
   if (!(await botSecurityHandler(userId, "start_attendance"))) {
     await bot.api.sendMessage({ chat_id: msg.chat.id, text: TOO_FAST });
